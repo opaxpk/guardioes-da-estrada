@@ -330,6 +330,7 @@ function channelView() {
     <header class="ride-top">
       <span class="ride-title">${esc(title)} · ${online} ligado${online === 1 ? "" : "s"}</span>
       ${st ? `<span class="ride-status">${esc(st)}</span>` : ""}
+      <div class="meter ride-meter" aria-hidden="true"><div id="meter-bar"></div></div>
       ${!awake.active ? `<span class="ride-warn">O ecrã pode apagar-se: mantém a app aberta.</span>` : ""}
     </header>
     <ul class="members">${members.map((m) => memberRow(m, amGuest)).join("")}</ul>
@@ -470,6 +471,9 @@ function bindMeter() {
 }
 
 // ---------- eventos ----------
+
+// iPhone: impede o zoom com dois dedos (o duplo toque já está desligado no CSS).
+document.addEventListener("gesturestart", (ev) => ev.preventDefault());
 
 app.addEventListener("input", (ev) => {
   const t = ev.target as HTMLInputElement;

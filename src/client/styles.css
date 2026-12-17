@@ -29,6 +29,14 @@ body {
   background: var(--bg);
 }
 
+html,
+body,
+button,
+input,
+a {
+  touch-action: manipulation;
+}
+
 body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   -webkit-user-select: none;
@@ -519,4 +527,11 @@ input[type="range"] {
 
 #invite {
   text-align: center;
+}
+
+.ride-meter {
+  flex: none;
+  height: 6px;
+  margin: 6px auto 0;
+  width: 60%;
 }

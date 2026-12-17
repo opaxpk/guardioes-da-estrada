@@ -11,6 +11,7 @@ const ICE: RTCConfiguration = {
 /** Microfone do capacete, com deteção de voz para só transmitir quando se fala. */
 export class Mic {
   stream: MediaStream | null = null;
+  private analysisStream: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private timer: number | null = null;
@@ -48,11 +49,18 @@ export class Mic {
     ctx.onstatechange = () => {
       if (ctx.state !== "running" && ctx.state !== "closed") void ctx.resume().catch(() => {});
     };
-    const source = ctx.createMediaStreamSource(this.stream);
+    // A deteção de voz ouve uma cópia do microfone: quando a faixa enviada está
+    // desligada (ninguém a falar) ela só dá silêncio, e a deteção nunca abriria.
+    this.analysisStream = this.stream.clone();
+    const source = ctx.createMediaStreamSource(this.analysisStream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.analyser.smoothingTimeConstant = 0.2;
     source.connect(this.analyser);
+    // O Safari só processa nós ligados à saída: liga-o com volume zero.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    this.analyser.connect(mute).connect(ctx.destination);
     const buf = new Float32Array(this.analyser.fftSize);
     this.timer = window.setInterval(() => this.tick(buf), 50);
   }
@@ -77,8 +85,8 @@ export class Mic {
     const rms = Math.sqrt(sum / buf.length);
     const db = 20 * Math.log10(rms + 1e-8);
     this.level = Math.max(0, Math.min(1, (db + 70) / 60));
-    // Sensibilidade 5 ≈ -45 dB; cada ponto muda 3 dB.
-    const threshold = -30 - this.sensitivity * 3;
+    // Sensibilidade 5 ≈ -50 dB; cada ponto muda 3 dB.
+    const threshold = -35 - this.sensitivity * 3;
     const now = performance.now();
     if (db > threshold) this.gateOpenUntil = now + 900;
     let open: boolean;
@@ -97,7 +105,9 @@ export class Mic {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.stream?.getTracks().forEach((t) => t.stop());
+    this.analysisStream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
+    this.analysisStream = null;
     this.analyser = null;
     this.gate = false;
   }
