@@ -38,7 +38,6 @@ a {
 }
 
 body {
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -49,7 +48,41 @@ body {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: 16px 20px 24px;
+  padding: calc(16px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
+    calc(24px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+}
+
+/* O canal cabe sempre no ecrã: só a lista de pessoas faz scroll, se for preciso. */
+html:has(#app[data-screen="channel"]),
+html:has(#app[data-screen="channel"]) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#app[data-screen="channel"] {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#app[data-screen="channel"] > .ride {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ride > * {
+  flex-shrink: 0;
+}
+
+.ride > .members,
+.ride > .map-wrap {
+  flex: 1 1 0;
+}
+
+.ride > .members {
+  min-height: 80px;
 }
 
 h1,
@@ -558,7 +591,7 @@ input[type="range"] {
 .map-wrap {
   position: relative;
   flex: 1;
-  min-height: 260px;
+  min-height: 200px;
   border-radius: var(--radius);
   overflow: hidden;
   background: #1f1c1d;
@@ -727,4 +760,9 @@ input[type="range"] {
   height: 6px;
   margin: 6px auto 0;
   width: 60%;
+}
+
+/* Mapa escuro a partir do OpenStreetMap normal (sem chave). */
+.group-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6);
 }

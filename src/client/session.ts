@@ -1,7 +1,7 @@
 import { api, ApiError, type Creds } from "./api";
 import type { Sounds } from "./sounds";
 import { AudioPool, Mic, VoiceLink } from "./voice";
-import { ALERTS, type AlertKind, type ClientMessage, type Member, type Position, type Role, type ServerMessage } from "../shared/protocol";
+import { type AlertKind, type ClientMessage, type Member, type Position, type Role, type ServerMessage } from "../shared/protocol";
 
 export type Status = "connecting" | "connected" | "reconnecting" | "closed";
 
@@ -83,7 +83,7 @@ export class ChannelSession {
       this.syncVoices();
       this.attempt = 0;
       this.error = null;
-      if (this.everConnected) this.o.sounds.say("Voltaste ao canal");
+      if (this.everConnected) void this.o.sounds.say("voltaste");
       this.everConnected = true;
       this.status = "connected";
       this.onChange();
@@ -147,10 +147,11 @@ export class ChannelSession {
     } else if (msg.t === "alert") {
       const mine = msg.pid === this.me;
       this.o.sounds.attention();
-      if (!mine) this.o.sounds.say(ALERTS[msg.kind].say(msg.from));
+      if (!mine) void this.o.sounds.say(msg.kind, 0.6);
       this.onAlert(msg.kind, msg.from, mine);
     } else if (msg.t === "attention") {
       this.o.sounds.attention();
+      void this.o.sounds.say("atencao", 0.6);
     } else if (msg.t === "kicked") {
       this.fatal = new ApiError(410, "kicked", msg.reason);
       this.stop(false);
@@ -164,12 +165,12 @@ export class ChannelSession {
     if (this.known.size > 0 || this.everConnected) {
       for (const [name, online] of nextByName) {
         const before = this.known.get(name);
-        if (before === undefined && online) this.o.sounds.say(`${name} entrou`);
-        else if (before === true && !online) this.o.sounds.say(`${name} perdeu a rede`);
-        else if (before === false && online) this.o.sounds.say(`${name} voltou`);
+        if (before === undefined && online) void this.o.sounds.say("entrou");
+        else if (before === true && !online) void this.o.sounds.say("perdeu");
+        else if (before === false && online) void this.o.sounds.say("voltou");
       }
       for (const name of this.known.keys()) {
-        if (!nextByName.has(name)) this.o.sounds.say(`${name} saiu`);
+        if (!nextByName.has(name)) void this.o.sounds.say("saiu");
       }
     }
     this.known = nextByName;
@@ -184,7 +185,7 @@ export class ChannelSession {
   private lost() {
     if (this.stopped || this.retryTimer !== null) return;
     if (this.status === "connected") {
-      this.o.sounds.say("Ligação perdida. A tentar voltar.");
+      void this.o.sounds.say("perdida");
     }
     this.status = this.everConnected ? "reconnecting" : "connecting";
     this.cleanupLink();

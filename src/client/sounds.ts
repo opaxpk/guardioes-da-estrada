@@ -1,4 +1,19 @@
-/** Sons curtos e avisos falados (ex.: "Rui entrou"). */
+export const CLIPS = [
+  "paragem",
+  "combustivel",
+  "perigo",
+  "esperem",
+  "entrou",
+  "saiu",
+  "perdeu",
+  "voltou",
+  "voltaste",
+  "perdida",
+  "atencao",
+] as const;
+export type Clip = (typeof CLIPS)[number];
+
+/** Sons curtos e avisos falados. */
 export class Sounds {
   private _ctx: AudioContext | null = null;
   spoken = true;
@@ -12,21 +27,51 @@ export class Sounds {
   /** Chamar dentro de um toque, para o iPhone deixar tocar som. */
   unlock() {
     void this.ctx.resume().catch(() => {});
-    if ("speechSynthesis" in window) {
-      const u = new SpeechSynthesisUtterance(" ");
-      u.volume = 0;
-      speechSynthesis.speak(u);
-    }
+    void this.preload();
   }
 
-  say(text: string) {
-    if (!this.spoken || !("speechSynthesis" in window)) return;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "pt-PT";
-    const voice = speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("pt-pt"));
-    if (voice) u.voice = voice;
-    u.rate = 1.05;
-    speechSynthesis.speak(u);
+  /**
+   * Avisos falados. São gravações (public/voz, voz portuguesa "tugão" do Piper, CC0)
+   * tocadas pelo mesmo AudioContext dos bips: no iPhone a voz do sistema
+   * (speechSynthesis) fica muda enquanto o microfone está ligado.
+   */
+  private clips = new Map<Clip, Promise<AudioBuffer | null>>();
+  private queueEnd = 0;
+
+  private load(name: Clip) {
+    let p = this.clips.get(name);
+    if (!p) {
+      p = fetch(`/voz/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+        .then((b) => this.ctx.decodeAudioData(b))
+        .catch(() => {
+          this.clips.delete(name);
+          return null;
+        });
+      this.clips.set(name, p);
+    }
+    return p;
+  }
+
+  preload() {
+    return Promise.all(CLIPS.map((c) => this.load(c)));
+  }
+
+  /** Toca um aviso falado, em fila (nunca dois ao mesmo tempo). `delay` em segundos. */
+  async say(name: Clip, delay = 0) {
+    if (!this.spoken) return;
+    const buf = await this.load(name);
+    if (!buf) return;
+    const ctx = this.ctx;
+    if (ctx.state !== "running") await ctx.resume().catch(() => {});
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = 1;
+    src.connect(g).connect(ctx.destination);
+    const at = Math.max(ctx.currentTime + delay, this.queueEnd + 0.15);
+    src.start(at);
+    this.queueEnd = at + buf.duration;
   }
 
   private tone(freq: number, start: number, length: number, gain = 0.25) {

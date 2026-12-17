@@ -25,10 +25,10 @@ export class GroupMap {
       const [L] = await Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]);
       this.L = L;
       this.map = L.map(this.el, { zoomControl: false, attributionControl: true }).setView([39.5, -8], 7);
-      L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      // Mosaicos do OpenStreetMap (grátis, sem chave). O tom escuro vem de um filtro CSS.
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
-        subdomains: "abcd",
-        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       }).addTo(this.map);
       this.map.on("dragstart", () => (this.followed = false));
     })();
