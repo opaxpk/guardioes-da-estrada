@@ -1,0 +1,239 @@
+import { api, type Creds } from "./api";
+import type { SessionDescription } from "../shared/protocol";
+
+export type VoiceMode = "auto" | "open" | "ptt";
+
+const ICE: RTCConfiguration = {
+  bundlePolicy: "max-bundle",
+  iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }],
+};
+
+/** Microfone do capacete, com deteção de voz para só transmitir quando se fala. */
+export class Mic {
+  stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private timer: number | null = null;
+  private gateOpenUntil = 0;
+  private gate = false;
+  mode: VoiceMode = "auto";
+  /** Sensibilidade: 1 (precisa de falar alto) a 10 (apanha tudo). */
+  sensitivity = 5;
+  muted = false;
+  pttDown = false;
+  /** Nível atual de 0 a 1, para o medidor do teste de som. */
+  level = 0;
+  onSpeakingChange: (on: boolean) => void = () => {};
+
+  get track(): MediaStreamTrack | null {
+    return this.stream?.getAudioTracks()[0] ?? null;
+  }
+
+  async start(ctx: AudioContext): Promise<void> {
+    if (this.stream && this.track?.readyState === "live") return;
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+      video: false,
+    });
+    this.ctx = ctx;
+    const source = ctx.createMediaStreamSource(this.stream);
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 1024;
+    this.analyser.smoothingTimeConstant = 0.2;
+    source.connect(this.analyser);
+    const buf = new Float32Array(this.analyser.fftSize);
+    this.timer = window.setInterval(() => this.tick(buf), 50);
+  }
+
+  private tick(buf: Float32Array<ArrayBuffer>) {
+    if (!this.analyser) return;
+    this.analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (const v of buf) sum += v * v;
+    const rms = Math.sqrt(sum / buf.length);
+    const db = 20 * Math.log10(rms + 1e-8);
+    this.level = Math.max(0, Math.min(1, (db + 70) / 60));
+    // Sensibilidade 5 ≈ -45 dB; cada ponto muda 3 dB.
+    const threshold = -30 - this.sensitivity * 3;
+    const now = performance.now();
+    if (db > threshold) this.gateOpenUntil = now + 900;
+    let open: boolean;
+    if (this.muted) open = false;
+    else if (this.mode === "open") open = true;
+    else if (this.mode === "ptt") open = this.pttDown;
+    else open = now < this.gateOpenUntil;
+    if (this.track) this.track.enabled = open;
+    if (open !== this.gate) {
+      this.gate = open;
+      this.onSpeakingChange(open);
+    }
+  }
+
+  stop() {
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.analyser = null;
+    this.gate = false;
+  }
+}
+
+/**
+ * Elementos <audio> desbloqueados durante um toque do utilizador, para o iPhone
+ * deixar tocar as vozes que chegam depois.
+ */
+export class AudioPool {
+  private free: HTMLAudioElement[] = [];
+  private used = new Map<string, HTMLAudioElement>();
+  private host: HTMLElement;
+
+  constructor() {
+    this.host = document.createElement("div");
+    this.host.hidden = true;
+    document.body.append(this.host);
+  }
+
+  /** Chamar dentro de um toque (click). */
+  unlock(count = 10) {
+    while (this.free.length + this.used.size < count) {
+      const el = document.createElement("audio");
+      el.autoplay = true;
+      el.setAttribute("playsinline", "");
+      this.host.append(el);
+      el.play().catch(() => {});
+      this.free.push(el);
+    }
+  }
+
+  attach(key: string, track: MediaStreamTrack) {
+    this.detach(key);
+    const el = this.free.pop() ?? this.create();
+    el.srcObject = new MediaStream([track]);
+    el.play().catch(() => {});
+    this.used.set(key, el);
+  }
+
+  detach(key: string) {
+    const el = this.used.get(key);
+    if (!el) return;
+    el.srcObject = null;
+    this.used.delete(key);
+    this.free.push(el);
+  }
+
+  setVolume(volume: number) {
+    for (const el of this.used.values()) el.volume = volume;
+  }
+
+  clear() {
+    for (const key of [...this.used.keys()]) this.detach(key);
+  }
+
+  private create() {
+    const el = document.createElement("audio");
+    el.autoplay = true;
+    el.setAttribute("playsinline", "");
+    this.host.append(el);
+    return el;
+  }
+}
+
+/** Ligações WebRTC ao servidor de voz: uma para enviar, outra para receber. */
+export class VoiceLink {
+  private pub = new RTCPeerConnection(ICE);
+  private sub = new RTCPeerConnection(ICE);
+  /** pid → mid da faixa recebida */
+  private pulled = new Map<string, string>();
+  private midToPid = new Map<string, string>();
+  private queue: Promise<void> = Promise.resolve();
+  private closed = false;
+  onFailed: () => void = () => {};
+
+  constructor(
+    private readonly creds: Creds,
+    private readonly audio: AudioPool,
+  ) {
+    for (const pc of [this.pub, this.sub]) {
+      pc.addEventListener("connectionstatechange", () => {
+        if (!this.closed && pc.connectionState === "failed") this.onFailed();
+      });
+    }
+    this.sub.addEventListener("track", (ev) => {
+      const mid = ev.transceiver.mid;
+      const pid = mid ? this.midToPid.get(mid) : undefined;
+      if (pid) this.audio.attach(pid, ev.track);
+    });
+  }
+
+  async publish(track: MediaStreamTrack) {
+    const tr = this.pub.addTransceiver(track, { direction: "sendonly" });
+    const offer = await this.pub.createOffer();
+    await this.pub.setLocalDescription(offer);
+    if (!tr.mid) throw new Error("O telemóvel não preparou o microfone.");
+    const { answer } = await api.publish(this.creds, desc(this.pub.localDescription!, "offer"), tr.mid);
+    await this.pub.setRemoteDescription(answer);
+  }
+
+  /** Recebe a voz de quem está em `pids` e larga quem já não está. */
+  sync(pids: string[]) {
+    this.queue = this.queue.then(() => this.doSync(pids)).catch((err) => {
+      console.warn("sync", err);
+      if (!this.closed) this.onFailed();
+    });
+    return this.queue;
+  }
+
+  private async doSync(pids: string[]) {
+    if (this.closed) return;
+    const wanted = new Set(pids);
+    const gone = [...this.pulled.entries()].filter(([pid]) => !wanted.has(pid));
+    if (gone.length) {
+      for (const [pid, mid] of gone) {
+        this.pulled.delete(pid);
+        this.midToPid.delete(mid);
+        this.audio.detach(pid);
+      }
+      const { offer } = await api.unsubscribe(this.creds, gone.map(([, mid]) => mid));
+      if (offer) await this.answer(offer);
+    }
+    const add = pids.filter((pid) => !this.pulled.has(pid));
+    if (add.length === 0) return;
+    const res = await api.subscribe(this.creds, add);
+    for (const t of res.tracks) {
+      this.pulled.set(t.pid, t.mid);
+      this.midToPid.set(t.mid, t.pid);
+    }
+    if (res.offer) await this.answer(res.offer);
+    // Faixas que já tinham chegado antes de sabermos o mid.
+    for (const tr of this.sub.getTransceivers()) {
+      const pid = tr.mid ? this.midToPid.get(tr.mid) : undefined;
+      if (pid && tr.receiver.track.readyState === "live" && res.tracks.some((t) => t.pid === pid)) {
+        this.audio.attach(pid, tr.receiver.track);
+      }
+    }
+  }
+
+  private async answer(offer: SessionDescription) {
+    await this.sub.setRemoteDescription(offer);
+    const answer = await this.sub.createAnswer();
+    await this.sub.setLocalDescription(answer);
+    await api.renegotiate(this.creds, desc(this.sub.localDescription!, "answer"));
+  }
+
+  close() {
+    this.closed = true;
+    this.audio.clear();
+    this.pub.close();
+    this.sub.close();
+  }
+}
+
+function desc(d: RTCSessionDescription, type: "offer" | "answer"): SessionDescription {
+  return { type, sdp: d.sdp };
+}

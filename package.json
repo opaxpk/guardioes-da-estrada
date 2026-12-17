@@ -1,0 +1,30 @@
+{
+  "name": "guardioes-da-estrada",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "version:dev": "node scripts/gen-version.mjs dev",
+    "dev": "npm run version:dev && vite",
+    "dev:server": "npm run version:dev && wrangler dev",
+    "build": "node scripts/gen-version.mjs && vite build",
+    "typecheck": "npm run version:dev && tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "test": "npm run build && node tests/e2e-server.mjs",
+    "check": "npm run typecheck && npm run build && node tests/e2e-server.mjs",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "wrangler": "^4.176.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
