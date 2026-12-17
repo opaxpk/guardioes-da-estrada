@@ -32,6 +32,37 @@ let busy = false;
 let roleMenuFor: string | null = null;
 let updateMsg: string | null = null;
 let meterTimer: number | null = null;
+let showDiag = false;
+let diagTimer: number | null = null;
+
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const standalone =
+  window.matchMedia("(display-mode: standalone)").matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+/** Aceita o link de convite inteiro ou só a chave. */
+function inviteKeyFrom(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const m = /#convite=([^&\s]+)/.exec(text);
+  if (m?.[1]) return decodeURIComponent(m[1]);
+  return text.includes("://") ? null : text;
+}
+
+async function acceptInvite(key: string) {
+  try {
+    const { ok } = await api.checkClub(key);
+    if (ok) {
+      store.clubKey = key;
+      notice = "Bem-vindo aos Guardiões da Estrada!";
+      return true;
+    }
+    notice = "Este link de convite não é válido. Pede um novo a um membro.";
+  } catch {
+    notice = "Não foi possível confirmar o convite. Verifica a rede e tenta outra vez.";
+  }
+  return false;
+}
 
 mic.mode = store.mode;
 mic.sensitivity = store.sensitivity;
@@ -55,19 +86,7 @@ async function handleLink() {
   const invite = hash.get("convite");
   const code = normalizeCode(hash.get("codigo") ?? "");
 
-  if (invite) {
-    try {
-      const { ok } = await api.checkClub(invite);
-      if (ok) {
-        store.clubKey = invite;
-        notice = "Bem-vindo aos Guardiões da Estrada!";
-      } else {
-        notice = "Este link de convite não é válido. Pede um novo a um membro.";
-      }
-    } catch {
-      notice = "Não foi possível confirmar o convite. Verifica a rede e abre o link outra vez.";
-    }
-  }
+  if (invite) await acceptInvite(invite);
 
   if (session) {
     render();
@@ -199,6 +218,7 @@ function render() {
   app.innerHTML = banner + note + view();
   app.dataset.screen = screen.name;
   bindMeter();
+  bindDiag();
 }
 
 function emblem(small = false) {
@@ -216,7 +236,11 @@ function view(): string {
       return `<main class="stack center">
         ${emblem()}
         <h1>Guardiões da Estrada</h1>
-        <p class="muted">Esta app é do motoclube. Para entrar como membro, abre o link de convite que um membro te enviou.</p>
+        <p class="muted">Esta app é do motoclube. És membro? Cola aqui o link de convite que recebeste:</p>
+        <form class="stack" data-form="invite">
+          <input id="invite" autocomplete="off" autocapitalize="off" placeholder="Cola o link de convite" aria-label="Link de convite">
+          <button class="btn primary" type="submit">Entrar como membro</button>
+        </form>
         <p class="muted">Vens como convidado num passeio? Escreve o código:</p>
         <form class="stack" data-form="code">
           <input id="code" class="code-input" maxlength="4" autocapitalize="characters" autocomplete="off" placeholder="ABCD" aria-label="Código do passeio">
@@ -231,6 +255,19 @@ function view(): string {
         <button class="btn primary big" data-action="club" ${busy ? "disabled" : ""}>Entrar no clube</button>
         <button class="btn big" data-action="guest" ${busy ? "disabled" : ""}>Passeio com convidados</button>
         <button class="btn ghost" data-action="to-code">Entrar com código</button>
+        ${
+          isIOS && !standalone
+            ? `<section class="install stack">
+                <h2>Instalar no iPhone</h2>
+                <ol>
+                  <li>Toca em <strong>Copiar link de convite</strong>.</li>
+                  <li>Toca em Partilhar e depois em <strong>Adicionar ao ecrã principal</strong>.</li>
+                  <li>Abre a app Guardiões e cola o link.</li>
+                </ol>
+                <button class="btn" data-action="copy-invite">Copiar link de convite</button>
+              </section>`
+            : ""
+        }
         <button class="link" data-action="settings">Definições</button>
       </main>`;
 
@@ -304,7 +341,9 @@ function channelView() {
       }
       ${isBatedor ? `<button class="btn pill" data-action="attention">Atenção (batedor)</button>` : ""}
       <button class="link" data-action="leave">Sair do canal</button>
+      <button class="link small" data-action="diag">${showDiag ? "Esconder diagnóstico" : "Diagnóstico"}</button>
     </div>
+    ${showDiag ? `<pre class="diag" id="diag">A medir…</pre>` : ""}
   </main>`;
 }
 
@@ -386,6 +425,38 @@ function settingsView() {
   </main>`;
 }
 
+function bindDiag() {
+  if (diagTimer !== null) clearInterval(diagTimer);
+  diagTimer = null;
+  if (!showDiag || screen.name !== "channel") return;
+  let lastSent = 0;
+  let lastRecv = 0;
+  const tick = async () => {
+    const el = document.getElementById("diag");
+    if (!el || !session) return;
+    const st = await session.stats();
+    const sentRate = st ? Math.round(((st.sent - lastSent) * 8) / 1000) : 0;
+    const recvRate = st ? Math.round(((st.received - lastRecv) * 8) / 1000) : 0;
+    lastSent = st?.sent ?? 0;
+    lastRecv = st?.received ?? 0;
+    el.textContent = [
+      `versão     ${APP_VERSION}`,
+      `estado     ${session.status}`,
+      `áudio      ${mic.audioState}${mic.fallbackOpen ? " (micro sempre aberto)" : ""}`,
+      `micro      nível ${Math.round(mic.level * 100)}% · ${mic.gateOpen ? "a enviar" : "fechado"} · modo ${mic.mode}`,
+      `enviar     ${st?.pub ?? "-"} · ${sentRate} kbit/s`,
+      `receber    ${st?.sub ?? "-"} · ${recvRate} kbit/s · ${st?.tracks ?? 0} vozes · nível ${Math.round((st?.level ?? 0) * 100)}%`,
+      `altifalante ${audio.playing}/${audio.count} a tocar${audio.lastError ? ` · erro ${audio.lastError}` : ""}`,
+      `ecrã       ${awake.active ? "sempre ligado" : "pode apagar"}`,
+      session.error ? `erro       ${session.error}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  };
+  void tick();
+  diagTimer = window.setInterval(() => void tick(), 1000);
+}
+
 function bindMeter() {
   if (meterTimer !== null) cancelAnimationFrame(meterTimer);
   const bar = document.getElementById("meter-bar");
@@ -427,6 +498,20 @@ app.addEventListener("change", (ev) => {
 app.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const form = ev.target as HTMLFormElement;
+  if (form.dataset.form === "invite") {
+    const key = inviteKeyFrom((form.querySelector("#invite") as HTMLInputElement).value);
+    notice = null;
+    if (!key) {
+      notice = "Isso não parece um link de convite. Copia o link inteiro que recebeste.";
+      render();
+      return;
+    }
+    void acceptInvite(key).then((ok) => {
+      if (ok) screen = { name: "home" };
+      render();
+    });
+    return;
+  }
   const code = normalizeCode((form.querySelector("#code") as HTMLInputElement | null)?.value ?? "");
   notice = null;
   if (!isGuestCode(code)) {
@@ -444,6 +529,11 @@ app.addEventListener("submit", (ev) => {
 });
 
 app.addEventListener("click", (ev) => {
+  // Qualquer toque ajuda o iPhone a manter o som a tocar.
+  if (session) {
+    sounds.unlock();
+    audio.resumeAll();
+  }
   const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-action]");
   if (!el) return;
   const action = el.dataset.action;
@@ -518,6 +608,24 @@ app.addEventListener("click", (ev) => {
           });
       }
       break;
+    case "diag":
+      showDiag = !showDiag;
+      break;
+    case "copy-invite":
+      if (store.clubKey) {
+        const link = `${location.origin}/#convite=${encodeURIComponent(store.clubKey)}`;
+        void navigator.clipboard.writeText(link).then(
+          () => {
+            notice = "Link copiado. Agora adiciona ao ecrã principal e cola-o na app.";
+            render();
+          },
+          () => {
+            notice = "Não foi possível copiar. Usa o link de convite que recebeste.";
+            render();
+          },
+        );
+      }
+      return;
     case "check-update":
       updateMsg = "A procurar…";
       render();

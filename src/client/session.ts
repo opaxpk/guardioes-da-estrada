@@ -203,6 +203,10 @@ export class ChannelSession {
     this.link = null;
   }
 
+  stats() {
+    return this.link?.stats() ?? Promise.resolve(null);
+  }
+
   send(msg: ClientMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }

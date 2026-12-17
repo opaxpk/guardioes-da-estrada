@@ -1,15 +1,17 @@
 /** Sons curtos e avisos falados (ex.: "Rui entrou"). */
 export class Sounds {
-  readonly ctx: AudioContext;
+  private _ctx: AudioContext | null = null;
   spoken = true;
 
-  constructor() {
-    this.ctx = new AudioContext();
+  /** Criado só dentro de um toque: no iPhone, um AudioContext criado antes fica parado. */
+  get ctx(): AudioContext {
+    if (!this._ctx || this._ctx.state === "closed") this._ctx = new AudioContext();
+    return this._ctx;
   }
 
   /** Chamar dentro de um toque, para o iPhone deixar tocar som. */
   unlock() {
-    void this.ctx.resume();
+    void this.ctx.resume().catch(() => {});
     if ("speechSynthesis" in window) {
       const u = new SpeechSynthesisUtterance(" ");
       u.volume = 0;

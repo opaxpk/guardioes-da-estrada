@@ -23,6 +23,8 @@ export class Mic {
   pttDown = false;
   /** Nível atual de 0 a 1, para o medidor do teste de som. */
   level = 0;
+  /** true quando a deteção de voz não funciona e o microfone fica sempre aberto. */
+  fallbackOpen = false;
   onSpeakingChange: (on: boolean) => void = () => {};
 
   get track(): MediaStreamTrack | null {
@@ -41,6 +43,11 @@ export class Mic {
       video: false,
     });
     this.ctx = ctx;
+    // No iPhone o AudioContext pode parar quando o microfone liga: tenta retomar.
+    await ctx.resume().catch(() => {});
+    ctx.onstatechange = () => {
+      if (ctx.state !== "running" && ctx.state !== "closed") void ctx.resume().catch(() => {});
+    };
     const source = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -50,8 +57,20 @@ export class Mic {
     this.timer = window.setInterval(() => this.tick(buf), 50);
   }
 
+  get gateOpen() {
+    return this.gate;
+  }
+
+  get audioState() {
+    return this.ctx?.state ?? "sem áudio";
+  }
+
   private tick(buf: Float32Array<ArrayBuffer>) {
     if (!this.analyser) return;
+    // Se o AudioContext não está a correr, a deteção de voz não ouve nada:
+    // nesse caso o microfone fica aberto para nunca cortar a voz.
+    this.fallbackOpen = this.ctx?.state !== "running";
+    if (this.fallbackOpen) void this.ctx?.resume().catch(() => {});
     this.analyser.getFloatTimeDomainData(buf);
     let sum = 0;
     for (const v of buf) sum += v * v;
@@ -66,7 +85,7 @@ export class Mic {
     if (this.muted) open = false;
     else if (this.mode === "open") open = true;
     else if (this.mode === "ptt") open = this.pttDown;
-    else open = now < this.gateOpenUntil;
+    else open = this.fallbackOpen || now < this.gateOpenUntil;
     if (this.track) this.track.enabled = open;
     if (open !== this.gate) {
       this.gate = open;
@@ -89,6 +108,7 @@ export class Mic {
  * deixar tocar as vozes que chegam depois.
  */
 export class AudioPool {
+  lastError: string | null = null;
   private free: HTMLAudioElement[] = [];
   private used = new Map<string, HTMLAudioElement>();
   private host: HTMLElement;
@@ -115,7 +135,10 @@ export class AudioPool {
     this.detach(key);
     const el = this.free.pop() ?? this.create();
     el.srcObject = new MediaStream([track]);
-    el.play().catch(() => {});
+    el.play().then(
+      () => (this.lastError = null),
+      (err: unknown) => (this.lastError = err instanceof Error ? err.name : String(err)),
+    );
     this.used.set(key, el);
   }
 
@@ -133,6 +156,19 @@ export class AudioPool {
 
   clear() {
     for (const key of [...this.used.keys()]) this.detach(key);
+  }
+
+  /** Tenta voltar a tocar tudo (chamar dentro de um toque). */
+  resumeAll() {
+    for (const el of this.used.values()) el.play().catch(() => {});
+  }
+
+  get playing() {
+    return [...this.used.values()].filter((el) => !el.paused).length;
+  }
+
+  get count() {
+    return this.used.size;
   }
 
   private create() {
@@ -224,6 +260,32 @@ export class VoiceLink {
     const answer = await this.sub.createAnswer();
     await this.sub.setLocalDescription(answer);
     await api.renegotiate(this.creds, desc(this.sub.localDescription!, "answer"));
+  }
+
+  /** Números para o ecrã de diagnóstico. */
+  async stats() {
+    let sent = 0;
+    let received = 0;
+    let level = 0;
+    (await this.pub.getStats()).forEach((r: { type: string; kind?: string; bytesSent?: number }) => {
+      if (r.type === "outbound-rtp" && r.kind === "audio") sent += r.bytesSent ?? 0;
+    });
+    (await this.sub.getStats()).forEach(
+      (r: { type: string; kind?: string; bytesReceived?: number; audioLevel?: number }) => {
+        if (r.type === "inbound-rtp" && r.kind === "audio") {
+          received += r.bytesReceived ?? 0;
+          level = Math.max(level, r.audioLevel ?? 0);
+        }
+      },
+    );
+    return {
+      pub: this.pub.connectionState,
+      sub: this.sub.connectionState,
+      sent,
+      received,
+      level,
+      tracks: this.pulled.size,
+    };
   }
 
   close() {
