@@ -488,11 +488,18 @@ input[type="range"] {
 
 .role-menu {
   display: flex;
+  flex-direction: column;
   gap: 6px;
   padding: 6px 0 4px;
 }
 
-.role-menu button {
+.menu-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.menu-row button {
   flex: 1;
   font: inherit;
   font-size: 0.9rem;
@@ -503,6 +510,150 @@ input[type="range"] {
   min-height: 44px;
 }
 
+.vol {
+  flex: 1.4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.vol input {
+  flex: 1;
+  accent-color: var(--red);
+}
+
+.dist {
+  font-family: "Oswald", system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 0.95rem;
+  color: var(--bone);
+}
+
+.tabs {
+  display: flex;
+  background: var(--bg-2);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 4px;
+}
+
+.tabs button {
+  flex: 1;
+  font: inherit;
+  font-weight: 700;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  min-height: 44px;
+}
+
+.tabs button.on {
+  background: var(--bg);
+  color: var(--bone);
+}
+
+.map-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #1f1c1d;
+}
+
+#map-slot,
+.group-map {
+  position: absolute;
+  inset: 0;
+}
+
+.map-center {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 500;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--bone);
+  background: rgb(47 43 44 / 0.9);
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+}
+
+.map-note {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 24px;
+  z-index: 500;
+  background: rgb(47 43 44 / 0.92);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 0.85rem;
+}
+
+.leaflet-tooltip.map-label {
+  background: rgb(47 43 44 / 0.92);
+  color: var(--bone);
+  border: 0;
+  border-radius: 6px;
+  box-shadow: none;
+  font: 600 13px system-ui, sans-serif;
+  padding: 2px 6px;
+}
+
+.leaflet-tooltip.map-label::before {
+  display: none;
+}
+
+.group-map.leaflet-container {
+  background: #1f1c1d;
+}
+
+.alerts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.alert-btn {
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--bone);
+  background: var(--bg-2);
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  min-height: 52px;
+  padding: 4px;
+}
+
+.alert-btn:active {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.toast {
+  background: var(--red);
+  color: #fff;
+  font-weight: 800;
+  font-size: 1.15rem;
+  text-align: center;
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.ride-links {
+  display: flex;
+  gap: 8px;
+}
+
 .ride-actions {
   display: flex;
   flex-direction: column;
@@ -511,8 +662,8 @@ input[type="range"] {
 }
 
 .round {
-  width: 168px;
-  height: 168px;
+  width: 148px;
+  height: 148px;
   border-radius: 50%;
   font: inherit;
   font-size: 1.15rem;

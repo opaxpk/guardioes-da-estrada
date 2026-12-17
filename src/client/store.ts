@@ -7,6 +7,7 @@ const K = {
   mode: "gde.modo",
   sensitivity: "gde.sensibilidade",
   spoken: "gde.avisos",
+  location: "gde.localizacao",
 } as const;
 
 function get(key: string) {
@@ -60,6 +61,12 @@ export const store = {
   },
   set sensitivity(v: number) {
     set(K.sensitivity, String(v));
+  },
+  get shareLocation() {
+    return get(K.location) !== "0";
+  },
+  set shareLocation(v: boolean) {
+    set(K.location, v ? "1" : "0");
   },
   get spoken() {
     return get(K.spoken) !== "0";

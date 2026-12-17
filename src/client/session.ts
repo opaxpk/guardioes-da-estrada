@@ -1,7 +1,7 @@
 import { api, ApiError, type Creds } from "./api";
 import type { Sounds } from "./sounds";
 import { AudioPool, Mic, VoiceLink } from "./voice";
-import type { ClientMessage, Member, Role, ServerMessage } from "../shared/protocol";
+import { ALERTS, type AlertKind, type ClientMessage, type Member, type Position, type Role, type ServerMessage } from "../shared/protocol";
 
 export type Status = "connecting" | "connected" | "reconnecting" | "closed";
 
@@ -22,12 +22,15 @@ export interface SessionOptions {
 export class ChannelSession {
   status: Status = "connecting";
   members: Member[] = [];
+  positions = new Map<string, Position>();
   me: string | null = null;
   error: string | null = null;
   /** Erro definitivo (ex.: código expirado, versão antiga): não volta a tentar. */
   fatal: ApiError | null = null;
   onChange: () => void = () => {};
   onFatal: (err: ApiError) => void = () => {};
+  onAlert: (kind: AlertKind, from: string, mine: boolean) => void = () => {};
+  onPositions: () => void = () => {};
 
   private creds: Creds | null = null;
   private ws: WebSocket | null = null;
@@ -130,8 +133,22 @@ export class ChannelSession {
     if (msg.t === "members") {
       this.announce(msg.members);
       this.members = msg.members;
+      for (const pid of [...this.positions.keys()]) {
+        if (!msg.members.some((m) => m.pid === pid)) this.positions.delete(pid);
+      }
       this.syncVoices();
       this.onChange();
+    } else if (msg.t === "positions") {
+      this.positions = new Map(msg.positions.map((p) => [p.pid, p]));
+      this.onPositions();
+    } else if (msg.t === "pos") {
+      this.positions.set(msg.position.pid, msg.position);
+      this.onPositions();
+    } else if (msg.t === "alert") {
+      const mine = msg.pid === this.me;
+      this.o.sounds.attention();
+      if (!mine) this.o.sounds.say(ALERTS[msg.kind].say(msg.from));
+      this.onAlert(msg.kind, msg.from, mine);
     } else if (msg.t === "attention") {
       this.o.sounds.attention();
     } else if (msg.t === "kicked") {
@@ -209,6 +226,14 @@ export class ChannelSession {
 
   send(msg: ClientMessage) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
+  }
+
+  alert(kind: AlertKind) {
+    this.send({ t: "alert", kind });
+  }
+
+  sendPosition(fix: { lat: number; lng: number; acc: number; kmh: number | null }) {
+    this.send({ t: "pos", ...fix });
   }
 
   setRole(pid: string, role: Role) {

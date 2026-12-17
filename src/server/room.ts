@@ -2,6 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import {
   MAX_MEMBERS,
   cleanName,
+  isAlertKind,
+  type Position,
   type ClientMessage,
   type JoinResponse,
   type Member,
@@ -61,6 +63,9 @@ export class Room extends DurableObject<Env> {
   private lastSeen = new Map<string, number>();
   private speaking = new Set<string>();
   private muted = new Set<string>();
+  /** Última posição de cada membro: só em memória, nunca gravada. */
+  private positions = new Map<string, Position>();
+  private lastAlert = new Map<string, number>();
 
   private sfu(): Sfu {
     const { SFU_APP_ID, SFU_APP_TOKEN, SFU_API_BASE } = this.env;
@@ -270,7 +275,14 @@ export class Room extends DurableObject<Env> {
     }
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [me.pid]);
-    queueMicrotask(() => this.broadcast());
+    queueMicrotask(() => {
+      this.broadcast();
+      try {
+        pair[1].send(JSON.stringify({ t: "positions", positions: [...this.positions.values()] }));
+      } catch {
+        // socket já fechado
+      }
+    });
     const protocol = request.headers.get("sec-websocket-protocol")?.includes("guardioes") ? "guardioes" : undefined;
     return new Response(null, {
       status: 101,
@@ -321,6 +333,33 @@ export class Room extends DurableObject<Env> {
         target.role = role;
         await this.save(data);
         this.broadcast();
+        return;
+      }
+      case "pos": {
+        const { lat, lng, acc, kmh } = msg;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+        const prev = this.positions.get(pid);
+        const now = Date.now();
+        if (prev && now - prev.at < 2000) return; // no máximo uma posição a cada 2 s
+        const position: Position = {
+          pid,
+          lat: Math.round(lat * 1e5) / 1e5,
+          lng: Math.round(lng * 1e5) / 1e5,
+          acc: Number.isFinite(acc) ? Math.min(Math.round(acc), 5000) : 0,
+          kmh: typeof kmh === "number" && Number.isFinite(kmh) ? Math.max(0, Math.round(kmh)) : null,
+          at: now,
+        };
+        this.positions.set(pid, position);
+        this.send({ t: "pos", position });
+        return;
+      }
+      case "alert": {
+        const me = data.participants[pid];
+        if (!me || !isAlertKind(msg.kind)) return;
+        const now = Date.now();
+        if (now - (this.lastAlert.get(pid) ?? 0) < 5000) return;
+        this.lastAlert.set(pid, now);
+        this.send({ t: "alert", from: me.name, pid, kind: msg.kind });
         return;
       }
       case "attention": {
@@ -382,6 +421,8 @@ export class Room extends DurableObject<Env> {
       this.lastSeen.delete(pid);
       this.speaking.delete(pid);
       this.muted.delete(pid);
+      this.positions.delete(pid);
+      this.lastAlert.delete(pid);
       for (const ws of this.ctx.getWebSockets(pid)) {
         try {
           ws.close(4001, "saiu");

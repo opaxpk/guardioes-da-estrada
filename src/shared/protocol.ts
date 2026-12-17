@@ -76,10 +76,37 @@ export interface ApiErrorBody {
   message: string;
 }
 
+export interface Position {
+  pid: string;
+  lat: number;
+  lng: number;
+  /** Precisão em metros. */
+  acc: number;
+  /** Velocidade em km/h, se o telemóvel a der. */
+  kmh: number | null;
+  at: number;
+}
+
+export type AlertKind = "paragem" | "combustivel" | "perigo" | "esperem";
+
+export const ALERTS: Record<AlertKind, { label: string; say: (name: string) => string }> = {
+  paragem: { label: "Paragem", say: (n) => `${n} pede paragem` },
+  combustivel: { label: "Combustível", say: (n) => `${n} precisa de combustível` },
+  perigo: { label: "Perigo", say: (n) => `Atenção, ${n} avisa perigo na estrada` },
+  esperem: { label: "Esperem", say: (n) => `${n} pede para esperarem` },
+};
+
+export function isAlertKind(v: unknown): v is AlertKind {
+  return typeof v === "string" && v in ALERTS;
+}
+
 /** Mensagens do servidor para a app, pelo WebSocket. */
 export type ServerMessage =
   | { t: "members"; members: Member[] }
   | { t: "attention"; from: string }
+  | { t: "alert"; from: string; pid: string; kind: AlertKind }
+  | { t: "positions"; positions: Position[] }
+  | { t: "pos"; position: Position }
   | { t: "kicked"; reason: string };
 
 /** Mensagens da app para o servidor, pelo WebSocket. */
@@ -88,7 +115,9 @@ export type ClientMessage =
   | { t: "speaking"; on: boolean }
   | { t: "muted"; on: boolean }
   | { t: "role"; pid: string; role: Role }
-  | { t: "attention" };
+  | { t: "attention" }
+  | { t: "alert"; kind: AlertKind }
+  | { t: "pos"; lat: number; lng: number; acc: number; kmh: number | null };
 
 export function cleanName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;

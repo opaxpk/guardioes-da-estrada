@@ -9,7 +9,19 @@ import { store } from "./store";
 import { Updater } from "./update";
 import { AudioPool, Mic, type VoiceMode } from "./voice";
 import { ScreenAwake } from "./wake";
-import { CLUB_ROOM, cleanName, isGuestCode, normalizeCode, type Member, type Role } from "../shared/protocol";
+import { GroupMap } from "./groupmap";
+import { Locator, distanceM, formatDistance } from "./location";
+import {
+  ALERTS,
+  CLUB_ROOM,
+  cleanName,
+  isAlertKind,
+  isGuestCode,
+  normalizeCode,
+  type AlertKind,
+  type Member,
+  type Role,
+} from "../shared/protocol";
 import { APP_VERSION, BUILT_AT } from "../shared/version";
 
 type Screen =
@@ -35,6 +47,13 @@ let roleMenuFor: string | null = null;
 let updateMsg: string | null = null;
 let meterTimer: number | null = null;
 let showDiag = false;
+let rideView: "lista" | "mapa" = "lista";
+const groupMap = new GroupMap();
+const locator = new Locator();
+let toast: { text: string; until: number } | null = null;
+let toastTimer: number | null = null;
+/** Volume e silêncio por pessoa, guardados pelo nome (o pid muda ao voltar a entrar). */
+const voicePrefs = new Map<string, { muted: boolean; volume: number }>();
 let diagTimer: number | null = null;
 
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -131,7 +150,19 @@ async function enterChannel(room: string) {
     sounds,
     audio,
   });
-  session.onChange = () => render();
+  session.onChange = () => {
+    applyVoicePrefs();
+    render();
+  };
+  session.onPositions = () => {
+    if (rideView === "mapa") groupMap.update(session?.members ?? [], session?.positions ?? new Map(), session?.me ?? null);
+    else render();
+  };
+  session.onAlert = (kind, from, mine) => showToast(mine ? `Enviaste: ${ALERTS[kind].label}` : ALERTS[kind].say(from));
+  if (store.shareLocation) {
+    locator.onFix = (fix) => session?.sendPosition(fix);
+    locator.start();
+  }
   session.onFatal = (err) => {
     leaveChannel(false);
     notice = err.message;
@@ -149,6 +180,7 @@ function leaveChannel(notify = true) {
   session?.stop(notify);
   session = null;
   roleMenuFor = null;
+  locator.stop();
   mic.stop();
   void awake.off();
   screen = store.clubKey ? { name: "home" } : { name: "welcome" };
@@ -187,6 +219,24 @@ async function share(code: string) {
   }
 }
 
+function showToast(text: string) {
+  toast = { text, until: Date.now() + 6000 };
+  navigator.vibrate?.([200, 100, 200]);
+  if (toastTimer !== null) clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toast = null;
+    render();
+  }, 6000);
+  render();
+}
+
+function applyVoicePrefs() {
+  for (const m of session?.members ?? []) {
+    const pref = voicePrefs.get(m.name);
+    if (pref) audio.setPref(m.pid, pref);
+  }
+}
+
 function setupHeadsetButton() {
   // Botão do auricular (play/pausa) para "carregar para falar". Nem todos os telemóveis o passam à app.
   if (!("mediaSession" in navigator)) return;
@@ -221,6 +271,12 @@ function render() {
   app.dataset.screen = screen.name;
   bindMeter();
   bindDiag();
+  const slot = document.getElementById("map-slot");
+  if (slot) {
+    void groupMap.mount(slot).then(() =>
+      groupMap.update(session?.members ?? [], session?.positions ?? new Map(), session?.me ?? null),
+    );
+  }
 }
 
 function emblem(small = false) {
@@ -328,19 +384,34 @@ function channelView() {
   const s = session;
   const members = s?.members ?? [];
   const online = members.filter((m) => m.online).length;
-  const title = s && (screen.name === "channel") ? roomTitle() : "";
   const st = statusText();
   const isBatedor = s?.myRole === "batedor";
   const amGuest = !store.clubKey;
   const muted = mic.muted;
+  const alerts = (Object.keys(ALERTS) as AlertKind[])
+    .map((k) => `<button class="alert-btn" data-action="alert" data-kind="${k}">${ALERTS[k].label}</button>`)
+    .join("");
   return `<main class="ride">
     <header class="ride-top">
-      <span class="ride-title">${esc(title)} · ${online} ligado${online === 1 ? "" : "s"}</span>
+      <span class="ride-title">${esc(roomTitle())} · ${online} ligado${online === 1 ? "" : "s"}</span>
       ${st ? `<span class="ride-status">${esc(st)}</span>` : ""}
       <div class="meter ride-meter" aria-hidden="true"><div id="meter-bar"></div></div>
       ${!awake.active ? `<span class="ride-warn">O ecrã pode apagar-se: mantém a app aberta.</span>` : ""}
     </header>
-    <ul class="members">${members.map((m) => memberRow(m, amGuest)).join("")}</ul>
+    ${toast ? `<div class="toast" role="alert">${esc(toast.text)}</div>` : ""}
+    <nav class="tabs" aria-label="Vista">
+      <button class="${rideView === "lista" ? "on" : ""}" data-action="view" data-view="lista">Lista</button>
+      <button class="${rideView === "mapa" ? "on" : ""}" data-action="view" data-view="mapa">Mapa</button>
+    </nav>
+    ${
+      rideView === "mapa"
+        ? `<div class="map-wrap"><div id="map-slot"></div>
+            <button class="map-center" data-action="recenter">Ver todos</button>
+            ${!store.shareLocation ? `<p class="map-note">Não estás a partilhar a tua localização (Definições).</p>` : locator.error ? `<p class="map-note">${esc(locator.error)}</p>` : ""}
+          </div>`
+        : `<ul class="members">${members.map((m) => memberRow(m, amGuest)).join("")}</ul>`
+    }
+    <div class="alerts">${alerts}</div>
     <div class="ride-actions">
       ${
         mic.mode === "ptt"
@@ -348,8 +419,10 @@ function channelView() {
           : `<button class="round ${muted ? "muted" : ""}" data-action="mute">${muted ? "Silenciado" : "Silenciar"}</button>`
       }
       ${isBatedor ? `<button class="btn pill" data-action="attention">Atenção (batedor)</button>` : ""}
-      <button class="link" data-action="leave">Sair do canal</button>
-      <button class="link small" data-action="diag">${showDiag ? "Esconder diagnóstico" : "Diagnóstico"}</button>
+      <div class="ride-links">
+        <button class="link" data-action="leave">Sair do canal</button>
+        <button class="link small" data-action="diag">${showDiag ? "Esconder diagnóstico" : "Diagnóstico"}</button>
+      </div>
     </div>
     ${showDiag ? `<pre class="diag" id="diag">A medir…</pre>` : ""}
   </main>`;
@@ -369,23 +442,39 @@ function roleLabel(role: Role) {
 function memberRow(m: Member, amGuest: boolean) {
   const me = m.pid === session?.me;
   const parts = [roleLabel(m.role), m.guest ? "convidado" : ""].filter(Boolean);
+  const pref = voicePrefs.get(m.name) ?? { muted: false, volume: 1 };
   let state = "";
   if (!m.online) state = "sem rede";
   else if (m.muted) state = "silenciado";
   else if (m.speaking) state = "a falar";
+  else if (pref.muted) state = "não o ouves";
+  const mine = session?.me ? session.positions.get(session.me) : undefined;
+  const theirs = session?.positions.get(m.pid);
+  const dist = !me && mine && theirs ? formatDistance(distanceM(mine, theirs)) : "";
   const cls = ["member", m.speaking && m.online ? "speaking" : "", !m.online ? "offline" : "", m.role ?? ""].join(" ");
-  const menu =
-    roleMenuFor === m.pid
-      ? `<div class="role-menu">
-          <button data-action="role" data-pid="${m.pid}" data-role="batedor">Batedor</button>
-          <button data-action="role" data-pid="${m.pid}" data-role="vassoura">Vassoura</button>
-          <button data-action="role" data-pid="${m.pid}" data-role="">Nenhum</button>
-        </div>`
-      : "";
+  const roles = amGuest
+    ? ""
+    : `<div class="menu-row">
+        <button data-action="role" data-pid="${m.pid}" data-role="batedor">Batedor</button>
+        <button data-action="role" data-pid="${m.pid}" data-role="vassoura">Vassoura</button>
+        <button data-action="role" data-pid="${m.pid}" data-role="">Nenhum</button>
+      </div>`;
+  const voice = me
+    ? ""
+    : `<div class="menu-row">
+        <button data-action="mute-person" data-name="${esc(m.name)}">${pref.muted ? "Voltar a ouvir" : "Não ouvir"}</button>
+        ${
+          isIOS
+            ? ""
+            : `<label class="vol">Volume <input type="range" min="0.1" max="1" step="0.1" value="${pref.volume}" data-volume="${esc(m.name)}"></label>`
+        }
+      </div>`;
+  const menu = roleMenuFor === m.pid ? `<div class="role-menu">${roles}${voice}</div>` : "";
   return `<li class="${cls}">
-    <button class="member-btn" ${amGuest ? "disabled" : `data-action="role-menu" data-pid="${m.pid}"`}>
+    <button class="member-btn" data-action="role-menu" data-pid="${m.pid}">
       <span class="dot" aria-hidden="true"></span>
       <span class="who">${esc(m.name)}${me ? " (tu)" : ""}${parts.length ? ` · ${parts.join(" · ")}` : ""}</span>
+      ${dist ? `<span class="dist">${dist}</span>` : ""}
       ${state ? `<span class="state">${state}</span>` : ""}
     </button>${menu}
   </li>`;
@@ -418,6 +507,8 @@ function settingsView() {
       <button class="btn" data-action="test-mic">${mic.stream ? "Parar teste" : "Testar microfone"}</button>
       <div class="meter" aria-hidden="true"><div id="meter-bar"></div></div>
     </div>
+    <label class="radio"><input type="checkbox" id="share-location" ${store.shareLocation ? "checked" : ""}>
+      <span><strong>Partilhar a minha localização</strong><small>Só com quem está no mesmo canal, e só enquanto lá estás.</small></span></label>
     <label class="radio"><input type="checkbox" id="spoken" ${sounds.spoken ? "checked" : ""}>
       <span><strong>Avisos falados</strong><small>"Rui entrou", "Ana perdeu a rede".</small></span></label>
     <section class="stack update-box">
@@ -486,6 +577,12 @@ app.addEventListener("input", (ev) => {
   const t = ev.target as HTMLInputElement;
   if (t.id === "name") store.name = t.value.trim();
   if (t.id === "code") t.value = normalizeCode(t.value).slice(0, 4);
+  if (t.dataset.volume) {
+    const name = t.dataset.volume;
+    const pref = voicePrefs.get(name) ?? { muted: false, volume: 1 };
+    voicePrefs.set(name, { ...pref, volume: Number(t.value) });
+    applyVoicePrefs();
+  }
   if (t.id === "sens") {
     mic.sensitivity = Number(t.value);
     store.sensitivity = mic.sensitivity;
@@ -499,6 +596,10 @@ app.addEventListener("change", (ev) => {
   if (t.name === "mode") {
     mic.mode = t.value as VoiceMode;
     store.mode = mic.mode;
+  }
+  if (t.id === "share-location") {
+    store.shareLocation = t.checked;
+    if (!t.checked) locator.stop();
   }
   if (t.id === "spoken") {
     sounds.spoken = t.checked;
@@ -619,6 +720,25 @@ app.addEventListener("click", (ev) => {
           });
       }
       break;
+    case "view":
+      rideView = el.dataset.view === "mapa" ? "mapa" : "lista";
+      roleMenuFor = null;
+      break;
+    case "recenter":
+      groupMap.recenter();
+      return;
+    case "alert": {
+      const kind = el.dataset.kind;
+      if (isAlertKind(kind)) session?.alert(kind);
+      return;
+    }
+    case "mute-person": {
+      const name = el.dataset.name ?? "";
+      const pref = voicePrefs.get(name) ?? { muted: false, volume: 1 };
+      voicePrefs.set(name, { ...pref, muted: !pref.muted });
+      applyVoicePrefs();
+      break;
+    }
     case "diag":
       showDiag = !showDiag;
       break;

@@ -141,9 +141,38 @@ export class AudioPool {
     }
   }
 
+  /** Preferências por pessoa (pelo pid): silenciada e volume de 0 a 1. */
+  private prefs = new Map<string, { muted: boolean; volume: number }>();
+
+  pref(key: string) {
+    return this.prefs.get(key) ?? { muted: false, volume: 1 };
+  }
+
+  setPref(key: string, pref: { muted: boolean; volume: number }) {
+    this.prefs.set(key, pref);
+    const el = this.used.get(key);
+    if (el) this.apply(el, pref);
+  }
+
+  /** Muda a chave quando a mesma pessoa volta a entrar com outro pid. */
+  movePref(from: string, to: string) {
+    const p = this.prefs.get(from);
+    if (p) this.prefs.set(to, p);
+  }
+
+  private apply(el: HTMLAudioElement, pref: { muted: boolean; volume: number }) {
+    el.muted = pref.muted;
+    try {
+      el.volume = pref.volume; // o iPhone ignora o volume: aí só dá para silenciar
+    } catch {
+      // ignorado
+    }
+  }
+
   attach(key: string, track: MediaStreamTrack) {
     this.detach(key);
     const el = this.free.pop() ?? this.create();
+    this.apply(el, this.pref(key));
     el.srcObject = new MediaStream([track]);
     el.play().then(
       () => (this.lastError = null),

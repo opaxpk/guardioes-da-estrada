@@ -147,6 +147,31 @@ try {
     assert.equal(att[0].from, "Hugo");
   });
 
+  await test("posições e alertas do grupo", async () => {
+    sHugo.ws.send(JSON.stringify({ t: "pos", lat: 38.7223, lng: -9.1393, acc: 8, kmh: 54.4 }));
+    sRui.ws.send(JSON.stringify({ t: "pos", lat: 999, lng: 0, acc: 1, kmh: null })); // inválida
+    sRui.ws.send(JSON.stringify({ t: "alert", kind: "combustivel" }));
+    sRui.ws.send(JSON.stringify({ t: "alert", kind: "combustivel" })); // repetido em menos de 5 s
+    sRui.ws.send(JSON.stringify({ t: "alert", kind: "inventado" }));
+    await sleep(300);
+    const pos = sRui.messages.filter((x) => x.t === "pos");
+    assert.equal(pos.length, 1);
+    assert.equal(pos[0].position.pid, hugo.pid);
+    assert.equal(pos[0].position.kmh, 54);
+    const alerts = sHugo.messages.filter((x) => x.t === "alert");
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].kind, "combustivel");
+    assert.equal(alerts[0].from, "Rui");
+    // Quem liga depois recebe as posições atuais.
+    const late = socket("clube", rui);
+    await late.opened;
+    await sleep(300);
+    const snap = late.messages.find((x) => x.t === "positions");
+    assert.equal(snap.positions.length, 1);
+    late.ws.close();
+    await sleep(200);
+  });
+
   await test("voltar a entrar do mesmo telemóvel substitui a entrada antiga", async () => {
     const again = await post("/api/rooms/clube/join", { name: "Rui", clientId: "c2", clubKey: CLUB_KEY, version });
     assert.equal(again.status, 200);
