@@ -54,8 +54,8 @@ body {
 
 h1,
 h2 {
-  font-family: "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
-  font-stretch: condensed;
+  font-family: "Oswald", "Arial Narrow", system-ui, sans-serif;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin: 0;
@@ -90,14 +90,54 @@ p {
   margin: auto 0;
 }
 
-.emblem {
-  width: min(78vw, 300px);
-  height: auto;
-  align-self: center;
+.wordmark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: "Oswald", "Arial Narrow", system-ui, sans-serif;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 24px 0 12px;
 }
 
-.emblem.small {
-  width: 150px;
+.wm-rule {
+  width: 56px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--red);
+  margin-bottom: 18px;
+}
+
+.wm-name {
+  font-weight: 700;
+  font-size: 3.4rem;
+  letter-spacing: 0.04em;
+}
+
+.wm-sub {
+  font-weight: 500;
+  font-size: 1.35rem;
+  letter-spacing: 0.42em;
+  margin-right: -0.42em;
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.wm-est {
+  font-weight: 500;
+  font-size: 0.85rem;
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+  margin-top: 14px;
+  color: var(--red);
+}
+
+.wordmark.small .wm-name {
+  font-size: 2.4rem;
+}
+
+.wordmark.small .wm-sub {
+  font-size: 1rem;
 }
 
 .muted {
@@ -316,8 +356,9 @@ input[type="range"] {
 /* ---------- convidados ---------- */
 
 .big-code {
-  font-size: 3.4rem;
-  font-weight: 800;
+  font-family: "Oswald", system-ui, sans-serif;
+  font-size: 3.6rem;
+  font-weight: 700;
   letter-spacing: 0.25em;
   color: var(--red);
   margin-right: -0.25em;
@@ -358,7 +399,8 @@ input[type="range"] {
 }
 
 .ride-title {
-  font-weight: 800;
+  font-family: "Oswald", system-ui, sans-serif;
+  font-weight: 700;
   letter-spacing: 0.05em;
   font-size: 1.1rem;
 }

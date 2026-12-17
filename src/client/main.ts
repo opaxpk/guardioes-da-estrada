@@ -1,3 +1,5 @@
+import "@fontsource/oswald/latin-500.css";
+import "@fontsource/oswald/latin-700.css";
 import "./styles.css";
 import QRCode from "qrcode";
 import { api, ApiError } from "./api";
@@ -222,7 +224,13 @@ function render() {
 }
 
 function emblem(small = false) {
-  return `<img class="emblem${small ? " small" : ""}" src="/emblema.webp" alt="Guardiões da Estrada, EST. 2025" width="640" height="664">`;
+  // Marca provisória só com o nome, até haver logótipo oficial.
+  return `<div class="wordmark${small ? " small" : ""}" role="img" aria-label="Guardiões da Estrada, desde 2025">
+    <span class="wm-rule" aria-hidden="true"></span>
+    <span class="wm-name">Guardiões</span>
+    <span class="wm-sub">da Estrada</span>
+    <span class="wm-est">Est. 2025</span>
+  </div>`;
 }
 
 function nameField() {
@@ -235,7 +243,6 @@ function view(): string {
     case "welcome":
       return `<main class="stack center">
         ${emblem()}
-        <h1>Guardiões da Estrada</h1>
         <p class="muted">Esta app é do motoclube. És membro? Cola aqui o link de convite que recebeste:</p>
         <form class="stack" data-form="invite">
           <input id="invite" autocomplete="off" autocapitalize="off" placeholder="Cola o link de convite" aria-label="Link de convite">
