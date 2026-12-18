@@ -85,6 +85,11 @@ async function acceptInvite(key: string) {
   return false;
 }
 
+mic.onBroken = () => render();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !session) return;
+  audio.resumeAll();
+});
 mic.mode = store.mode;
 mic.sensitivity = store.sensitivity;
 sounds.spoken = store.spoken;
@@ -399,6 +404,7 @@ function channelView() {
       ${!awake.active ? `<span class="ride-warn">O ecrã pode apagar-se: mantém a app aberta.</span>` : ""}
     </header>
     ${toast ? `<div class="toast" role="alert">${esc(toast.text)}</div>` : ""}
+    ${mic.broken ? `<button class="toast" data-action="mic-fix">O microfone parou (outra app usou o som). Toca aqui para o ligar.</button>` : ""}
     <nav class="tabs" aria-label="Vista">
       <button class="${rideView === "lista" ? "on" : ""}" data-action="view" data-view="lista">Lista</button>
       <button class="${rideView === "mapa" ? "on" : ""}" data-action="view" data-view="mapa">Mapa</button>
@@ -645,6 +651,7 @@ app.addEventListener("click", (ev) => {
   if (session) {
     sounds.unlock();
     audio.resumeAll();
+    if (mic.broken) void mic.recover().then(() => render());
   }
   const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-action]");
   if (!el) return;
@@ -692,6 +699,8 @@ app.addEventListener("click", (ev) => {
       mic.pttDown = !mic.pttDown;
       sounds.beep();
       break;
+    case "mic-fix":
+      return;
     case "attention":
       session?.attention();
       sounds.attention();

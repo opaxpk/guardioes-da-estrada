@@ -44,6 +44,10 @@ export class ChannelSession {
 
   constructor(private readonly o: SessionOptions) {
     o.mic.onSpeakingChange = (on) => this.send({ t: "speaking", on });
+    o.mic.onTrackChange = (track) => {
+      track.enabled = false;
+      void this.link?.replaceTrack(track).catch(() => this.lost());
+    };
     window.addEventListener("online", this.onOnline);
   }
 

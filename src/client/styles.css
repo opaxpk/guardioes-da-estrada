@@ -766,3 +766,11 @@ input[type="range"] {
 .group-map .leaflet-tile-pane {
   filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6);
 }
+
+button.toast {
+  font: inherit;
+  font-weight: 800;
+  font-size: 1rem;
+  border: 0;
+  width: 100%;
+}

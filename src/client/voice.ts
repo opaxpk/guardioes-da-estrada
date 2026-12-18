@@ -33,9 +33,30 @@ export class Mic {
     return this.stream?.getAudioTracks()[0] ?? null;
   }
 
+  /** Chamado quando o microfone teve de ser ligado outra vez (faixa nova). */
+  onTrackChange: (track: MediaStreamTrack) => void = () => {};
+  /** Avisa quando o microfone parou e não voltou sozinho (precisa de um toque). */
+  onBroken: (broken: boolean) => void = () => {};
+  broken = false;
+  private recovering: Promise<void> | null = null;
+  private visHooked = false;
+
   async start(ctx: AudioContext): Promise<void> {
     if (this.stream && this.track?.readyState === "live") return;
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    this.ctx = ctx;
+    await this.acquire();
+    if (!this.visHooked) {
+      this.visHooked = true;
+      // Ao voltar à app (ex.: depois de abrir o Spotify), confirma que o microfone ainda está vivo.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.stream) void this.check();
+      });
+    }
+  }
+
+  private async acquire() {
+    const ctx = this.ctx!;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
@@ -44,7 +65,8 @@ export class Mic {
       },
       video: false,
     });
-    this.ctx = ctx;
+    this.releaseStreams();
+    this.stream = stream;
     // No iPhone o AudioContext pode parar quando o microfone liga: tenta retomar.
     await ctx.resume().catch(() => {});
     ctx.onstatechange = () => {
@@ -52,7 +74,7 @@ export class Mic {
     };
     // A deteção de voz ouve uma cópia do microfone: quando a faixa enviada está
     // desligada (ninguém a falar) ela só dá silêncio, e a deteção nunca abriria.
-    this.analysisStream = this.stream.clone();
+    this.analysisStream = stream.clone();
     const source = ctx.createMediaStreamSource(this.analysisStream);
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -62,8 +84,57 @@ export class Mic {
     const mute = ctx.createGain();
     mute.gain.value = 0;
     this.analyser.connect(mute).connect(ctx.destination);
-    const buf = new Float32Array(this.analyser.fftSize);
-    this.timer = window.setInterval(() => this.tick(buf), 50);
+    const track = stream.getAudioTracks()[0];
+    if (track) {
+      // Outra app que usa o som (Spotify, chamada, Siri) pode cortar o microfone ao site.
+      track.addEventListener("ended", () => void this.recover());
+      track.addEventListener("mute", () => {
+        window.setTimeout(() => {
+          if (track === this.track && track.muted) void this.recover();
+        }, 1500);
+      });
+    }
+    if (this.timer === null) {
+      const buf = new Float32Array(this.analyser.fftSize);
+      this.timer = window.setInterval(() => this.tick(buf), 50);
+    }
+  }
+
+  private releaseStreams() {
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.analysisStream?.getTracks().forEach((t) => t.stop());
+  }
+
+  /** Verifica se o microfone continua a funcionar e, se não, liga-o outra vez. */
+  async check() {
+    if (!this.stream) return;
+    if (this.ctx && this.ctx.state !== "running") await this.ctx.resume().catch(() => {});
+    const t = this.track;
+    if (!t || t.readyState !== "live" || t.muted) await this.recover();
+  }
+
+  /** Liga o microfone outra vez. Dentro de um toque funciona sempre; fora dele, quase sempre. */
+  recover(): Promise<void> {
+    if (!this.stream && !this.broken) return Promise.resolve();
+    this.recovering ??= (async () => {
+      try {
+        await this.acquire();
+        const t = this.track;
+        if (t) this.onTrackChange(t);
+        this.setBroken(false);
+      } catch {
+        this.setBroken(true);
+      } finally {
+        this.recovering = null;
+      }
+    })();
+    return this.recovering;
+  }
+
+  private setBroken(b: boolean) {
+    if (b === this.broken) return;
+    this.broken = b;
+    this.onBroken(b);
   }
 
   get gateOpen() {
@@ -110,9 +181,9 @@ export class Mic {
   stop() {
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.analysisStream?.getTracks().forEach((t) => t.stop());
+    this.releaseStreams();
     this.stream = null;
+    this.broken = false;
     this.analysisStream = null;
     this.analyser = null;
     this.gate = false;
@@ -253,13 +324,21 @@ export class VoiceLink {
     });
   }
 
+  private sender: RTCRtpSender | null = null;
+
   async publish(track: MediaStreamTrack) {
     const tr = this.pub.addTransceiver(track, { direction: "sendonly" });
+    this.sender = tr.sender;
     const offer = await this.pub.createOffer();
     await this.pub.setLocalDescription(offer);
     if (!tr.mid) throw new Error("O telemóvel não preparou o microfone.");
     const { answer } = await api.publish(this.creds, desc(this.pub.localDescription!, "offer"), tr.mid);
     await this.pub.setRemoteDescription(answer);
+  }
+
+  /** Troca o microfone enviado sem voltar a negociar (ex.: depois de o microfone ser religado). */
+  async replaceTrack(track: MediaStreamTrack) {
+    await this.sender?.replaceTrack(track);
   }
 
   /** Recebe a voz de quem está em `pids` e larga quem já não está. */
