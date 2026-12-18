@@ -238,6 +238,24 @@ async function share(code: string) {
   }
 }
 
+/** Partilha o link de membro (leva a chave do clube: só para membros). */
+async function inviteMember(key: string) {
+  const link = `${location.origin}/#convite=${encodeURIComponent(key)}`;
+  const text = `Convite para a app dos Guardiões da Estrada. Abre este link no telemóvel e escreve a tua alcunha. No iPhone, depois adiciona ao ecrã principal. Não partilhes fora do clube: ${link}`;
+  if (navigator.share) {
+    await navigator.share({ title: "Guardiões da Estrada", text }).catch(() => {});
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    notice = "Link de convite copiado. Cola-o no WhatsApp do clube.";
+  } catch {
+    location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    return;
+  }
+  render();
+}
+
 function showToast(text: string) {
   toast = { text, until: Date.now() + 6000 };
   navigator.vibrate?.([200, 100, 200]);
@@ -392,6 +410,7 @@ function view(): string {
         <button class="btn primary big" data-action="club" ${busy ? "disabled" : ""}>Entrar no clube</button>
         <button class="btn big" data-action="guest" ${busy ? "disabled" : ""}>Passeio com convidados</button>
         <button class="btn ghost" data-action="to-code">Entrar com código</button>
+        <button class="btn ghost" data-action="invite-member">Convidar membro do clube</button>
         ${
           isIOS && !standalone
             ? `<section class="install stack">
@@ -892,6 +911,9 @@ app.addEventListener("click", (ev) => {
     case "diag":
       showDiag = !showDiag;
       break;
+    case "invite-member":
+      if (store.clubKey) void inviteMember(store.clubKey);
+      return;
     case "copy-invite":
       if (store.clubKey) {
         const link = `${location.origin}/#convite=${encodeURIComponent(store.clubKey)}`;
