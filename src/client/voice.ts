@@ -17,6 +17,7 @@ export class Mic {
   private timer: number | null = null;
   private gateOpenUntil = 0;
   private gate = false;
+  private talking = false;
   mode: VoiceMode = "auto";
   /** Sensibilidade: 1 (precisa de falar alto) a 10 (apanha tudo). */
   sensitivity = 5;
@@ -95,9 +96,14 @@ export class Mic {
     else if (this.mode === "ptt") open = this.pttDown;
     else open = this.fallbackOpen || now < this.gateOpenUntil;
     if (this.track) this.track.enabled = open;
-    if (open !== this.gate) {
-      this.gate = open;
-      this.onSpeakingChange(open);
+    this.gate = open;
+    // "A falar" para os outros só quando há mesmo voz (no modo sempre aberto o
+    // microfone está aberto o tempo todo, mas a música dos outros só deve baixar quando se fala).
+    const voice = this.fallbackOpen || now < this.gateOpenUntil;
+    const talking = open && (this.mode === "ptt" || voice);
+    if (talking !== this.talking) {
+      this.talking = talking;
+      this.onSpeakingChange(talking);
     }
   }
 
@@ -110,6 +116,7 @@ export class Mic {
     this.analysisStream = null;
     this.analyser = null;
     this.gate = false;
+    this.talking = false;
   }
 }
 
