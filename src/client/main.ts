@@ -157,6 +157,7 @@ async function enterChannel(room: string) {
   });
   session.onChange = () => {
     applyVoicePrefs();
+    updateAudioSession();
     render();
   };
   session.onPositions = () => {
@@ -187,6 +188,7 @@ function leaveChannel(notify = true) {
   roleMenuFor = null;
   locator.stop();
   mic.stop();
+  setAudioSession("auto");
   void awake.off();
   screen = store.clubKey ? { name: "home" } : { name: "welcome" };
   render();
@@ -242,14 +244,69 @@ function applyVoicePrefs() {
   }
 }
 
+function isPtt() {
+  return mic.mode === "ptt" || mic.mode === "music";
+}
+
+let releaseTimer: number | null = null;
+
+/** Carregar para falar. No modo música o microfone só existe enquanto se fala. */
+async function togglePtt() {
+  if (releaseTimer !== null) clearTimeout(releaseTimer);
+  releaseTimer = null;
+  if (mic.mode === "music" && !mic.pttDown) {
+    setAudioSession("auto");
+    if (!mic.stream) {
+      try {
+        await mic.reopen();
+      } catch {
+        showToast("Não consegui ligar o microfone.");
+        return;
+      }
+    }
+  }
+  mic.pttDown = !mic.pttDown;
+  sounds.beep();
+  if (mic.mode === "music" && !mic.pttDown) {
+    releaseTimer = window.setTimeout(() => {
+      releaseTimer = null;
+      if (mic.mode === "music" && !mic.pttDown) {
+        session?.dropMic();
+        updateAudioSession();
+      }
+    }, 400);
+  }
+  render();
+}
+
+function setAudioSession(type: string) {
+  const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (s && s.type !== type) {
+    try {
+      s.type = type;
+    } catch {
+      // tipo não suportado
+    }
+  }
+}
+
+/**
+ * Modo música (iPhone): sem microfone, a app toca em modo "ambiente" e o Spotify continua;
+ * quando alguém fala passa a "transitório", que baixa a música das outras apps.
+ */
+function updateAudioSession() {
+  if (!session || mic.mode !== "music") return setAudioSession("auto");
+  if (mic.stream) return;
+  const me = session.me;
+  const someone = session.members.some((m) => m.pid !== me && m.online && m.speaking);
+  setAudioSession(someone ? "transient" : "ambient");
+}
+
 function setupHeadsetButton() {
   // Botão do auricular (play/pausa) para "carregar para falar". Nem todos os telemóveis o passam à app.
   if (!("mediaSession" in navigator)) return;
   const toggle = () => {
-    if (mic.mode !== "ptt") return;
-    mic.pttDown = !mic.pttDown;
-    sounds.beep();
-    render();
+    if (isPtt()) void togglePtt();
   };
   for (const action of ["play", "pause", "togglemicrophone"] as MediaSessionAction[]) {
     try {
@@ -420,7 +477,7 @@ function channelView() {
     <div class="alerts">${alerts}</div>
     <div class="ride-actions">
       ${
-        mic.mode === "ptt"
+        isPtt()
           ? `<button class="round ${mic.pttDown ? "on" : ""}" data-action="ptt">${mic.pttDown ? "A falar" : "Carregar para falar"}</button>`
           : `<button class="round ${muted ? "muted" : ""}" data-action="mute">${muted ? "Silenciado" : "Silenciar"}</button>`
       }
@@ -491,6 +548,11 @@ function settingsView() {
     ["auto", "Voz automática", "O microfone abre sozinho quando falas."],
     ["open", "Sempre aberto", "Para quem tem pouco vento. Gasta um pouco mais de bateria."],
     ["ptt", "Carregar para falar", "Toca no botão grande, ou no botão do auricular se o telemóvel o deixar."],
+    [
+      "music",
+      "Modo música (experimental)",
+      "Para ouvires o Spotify no iPhone: o microfone só liga enquanto carregas para falar. Quando alguém fala, a música baixa.",
+    ],
   ];
   const checked = updater.lastCheck
     ? `Última verificação às ${updater.lastCheck.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}.`
@@ -602,6 +664,10 @@ app.addEventListener("change", (ev) => {
   if (t.name === "mode") {
     mic.mode = t.value as VoiceMode;
     store.mode = mic.mode;
+    mic.pttDown = false;
+    if (session && mic.mode === "music") session.dropMic();
+    else if (session && !mic.stream) void mic.reopen().catch(() => {});
+    updateAudioSession();
   }
   if (t.id === "share-location") {
     store.shareLocation = t.checked;
@@ -696,9 +762,8 @@ app.addEventListener("click", (ev) => {
       session?.setMuted(!mic.muted);
       break;
     case "ptt":
-      mic.pttDown = !mic.pttDown;
-      sounds.beep();
-      break;
+      void togglePtt();
+      return;
     case "mic-fix":
       return;
     case "attention":

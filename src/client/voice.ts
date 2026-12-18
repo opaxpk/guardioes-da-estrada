@@ -1,7 +1,8 @@
 import { api, type Creds } from "./api";
 import type { SessionDescription } from "../shared/protocol";
 
-export type VoiceMode = "auto" | "open" | "ptt";
+/** "music": como carregar para falar, mas o microfone desliga-se entre toques para o Spotify poder tocar. */
+export type VoiceMode = "auto" | "open" | "ptt" | "music";
 
 const ICE: RTCConfiguration = {
   bundlePolicy: "max-bundle",
@@ -105,6 +106,27 @@ export class Mic {
     this.analysisStream?.getTracks().forEach((t) => t.stop());
   }
 
+  /** Liga o microfone outra vez a pedido (modo música, ao carregar para falar). */
+  async reopen() {
+    await this.acquire();
+    this.setBroken(false);
+    const t = this.track;
+    if (t) this.onTrackChange(t);
+  }
+
+  /** Desliga o microfone (modo música): sem microfone, o iPhone deixa o Spotify tocar. */
+  release() {
+    this.releaseStreams();
+    this.stream = null;
+    this.analysisStream = null;
+    this.analyser = null;
+    this.gate = false;
+    if (this.talking) {
+      this.talking = false;
+      this.onSpeakingChange(false);
+    }
+  }
+
   /** Verifica se o microfone continua a funcionar e, se não, liga-o outra vez. */
   async check() {
     if (!this.stream) return;
@@ -164,14 +186,14 @@ export class Mic {
     let open: boolean;
     if (this.muted) open = false;
     else if (this.mode === "open") open = true;
-    else if (this.mode === "ptt") open = this.pttDown;
+    else if (this.mode === "ptt" || this.mode === "music") open = this.pttDown;
     else open = this.fallbackOpen || now < this.gateOpenUntil;
     if (this.track) this.track.enabled = open;
     this.gate = open;
     // "A falar" para os outros só quando há mesmo voz (no modo sempre aberto o
     // microfone está aberto o tempo todo, mas a música dos outros só deve baixar quando se fala).
     const voice = this.fallbackOpen || now < this.gateOpenUntil;
-    const talking = open && (this.mode === "ptt" || voice);
+    const talking = open && (this.mode === "ptt" || this.mode === "music" || voice);
     if (talking !== this.talking) {
       this.talking = talking;
       this.onSpeakingChange(talking);
@@ -337,7 +359,7 @@ export class VoiceLink {
   }
 
   /** Troca o microfone enviado sem voltar a negociar (ex.: depois de o microfone ser religado). */
-  async replaceTrack(track: MediaStreamTrack) {
+  async replaceTrack(track: MediaStreamTrack | null) {
     await this.sender?.replaceTrack(track);
   }
 

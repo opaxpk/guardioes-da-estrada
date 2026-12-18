@@ -46,7 +46,7 @@ export class ChannelSession {
     o.mic.onSpeakingChange = (on) => this.send({ t: "speaking", on });
     o.mic.onTrackChange = (track) => {
       track.enabled = false;
-      void this.link?.replaceTrack(track).catch(() => this.lost());
+      void this.link?.replaceTrack(track).catch(() => {});
     };
     window.addEventListener("online", this.onOnline);
   }
@@ -81,9 +81,11 @@ export class ChannelSession {
       const link = new VoiceLink(this.creds, this.o.audio);
       link.onFailed = () => this.lost();
       this.link = link;
+      if (!this.o.mic.track && this.o.mic.mode === "music") await this.o.mic.reopen();
       const track = this.o.mic.track;
       if (!track) throw new Error("Sem microfone.");
       await link.publish(track);
+      if (this.o.mic.mode === "music" && !this.o.mic.pttDown) this.dropMic();
       this.syncVoices();
       this.attempt = 0;
       this.error = null;
@@ -124,6 +126,12 @@ export class ChannelSession {
         }
       };
     });
+  }
+
+  /** Modo música: deixa de enviar o microfone e desliga-o. */
+  dropMic() {
+    this.o.mic.release();
+    void this.link?.replaceTrack(null).catch(() => {});
   }
 
   private onMessage(raw: unknown) {

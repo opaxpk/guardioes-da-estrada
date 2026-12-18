@@ -50,7 +50,7 @@ export const store = {
   },
   get mode(): VoiceMode {
     const m = get(K.mode);
-    return m === "open" || m === "ptt" ? m : "auto";
+    return m === "open" || m === "ptt" || m === "music" ? m : "auto";
   },
   set mode(v: VoiceMode) {
     set(K.mode, v);
