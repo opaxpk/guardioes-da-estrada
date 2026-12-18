@@ -11,6 +11,7 @@ import { AudioPool, Mic, type VoiceMode } from "./voice";
 import { ScreenAwake } from "./wake";
 import { GroupMap } from "./groupmap";
 import { Locator, distanceM, formatDistance } from "./location";
+import { SpotifyLink } from "./spotify";
 import {
   ALERTS,
   CLUB_ROOM,
@@ -38,6 +39,11 @@ const mic = new Mic();
 const audio = new AudioPool();
 const awake = new ScreenAwake();
 const updater = new Updater();
+const spotify = new SpotifyLink();
+spotify.onChange = () => {
+  if (screen.name === "channel" || screen.name === "settings") render();
+};
+sounds.onClip = (sec) => spotify.duckFor(sec);
 
 let screen: Screen = { name: "welcome" };
 let session: ChannelSession | null = null;
@@ -97,6 +103,7 @@ sounds.spoken = store.spoken;
 // ---------- arranque ----------
 
 async function boot() {
+  void spotify.init();
   await updater.register();
   updater.onChange = () => render();
   updater.startChecking();
@@ -132,6 +139,8 @@ async function enterChannel(room: string) {
     render();
     return;
   }
+  // Ainda dentro do toque: prepara o leitor do Spotify, se a conta já estiver ligada.
+  if (spotify.connected) void spotify.start();
   // Tudo isto tem de acontecer dentro do toque, por causa do iPhone.
   sounds.unlock();
   audio.unlock();
@@ -157,6 +166,8 @@ async function enterChannel(room: string) {
   });
   session.onChange = () => {
     applyVoicePrefs();
+    const meNow = session?.me;
+    spotify.setSpeaking(!!session?.members.some((m) => m.pid !== meNow && m.online && m.speaking));
     updateAudioSession();
     render();
   };
@@ -187,6 +198,7 @@ function leaveChannel(notify = true) {
   session = null;
   roleMenuFor = null;
   locator.stop();
+  spotify.stopPlayback();
   mic.stop();
   setAudioSession("auto");
   void awake.off();
@@ -474,6 +486,7 @@ function channelView() {
           </div>`
         : `<ul class="members">${members.map((m) => memberRow(m, amGuest)).join("")}</ul>`
     }
+    ${spotifyBar()}
     <div class="alerts">${alerts}</div>
     <div class="ride-actions">
       ${
@@ -489,6 +502,44 @@ function channelView() {
     </div>
     ${showDiag ? `<pre class="diag" id="diag">A medir…</pre>` : ""}
   </main>`;
+}
+
+function spotifyBar() {
+  const s = spotify;
+  if (s.status === "unconfigured") return "";
+  let inner: string;
+  if (s.status === "off") inner = `<button class="music-add" data-action="sp-login">Ligar o Spotify</button>`;
+  else if (s.status === "waiting")
+    inner = `<span class="music-title">À espera do Spotify… autoriza na janela que abriu.</span>
+      <button class="link small" data-action="sp-cancel">Cancelar</button>`;
+  else if (s.status === "error")
+    inner = `<span class="music-title"><small>${esc(s.message ?? "Erro no Spotify")}</small></span>
+      <button class="link small" data-action="sp-start">Tentar</button>`;
+  else if (s.status === "starting") inner = `<button class="music-add" data-action="sp-start">Tocar o Spotify aqui</button>`;
+  else if (!s.track) inner = `<button class="music-add" data-action="sp-here">Tocar o Spotify aqui</button>`;
+  else {
+    const state = s.ducked ? "<small>alguém fala</small>" : "";
+    inner = `<button class="music-btn" data-action="sp-prev" aria-label="Música anterior">⏮\uFE0E</button>
+      <button class="music-btn play" data-action="sp-toggle" aria-label="${s.paused ? "Tocar" : "Pausa"}">${s.paused && !s.ducked ? "▶\uFE0E" : "⏸\uFE0E"}</button>
+      <button class="music-btn" data-action="sp-next" aria-label="Música seguinte">⏭\uFE0E</button>
+      <span class="music-title">${esc(s.track)}${state}</span>`;
+  }
+  return `<div class="music-bar ${s.track && !s.paused ? "on" : ""}">${inner}</div>`;
+}
+
+function spotifySettings() {
+  const s = spotify;
+  if (s.status === "unconfigured") return "";
+  return `<section class="stack update-box">
+    <h2>Spotify</h2>
+    <p class="muted small">A música do Spotify toca dentro da app e pára quando alguém do grupo fala. Precisa de Spotify Premium e de a tua conta estar autorizada pelo Hugo.</p>
+    ${s.message ? `<p class="small">${esc(s.message)}</p>` : ""}
+    ${
+      s.connected
+        ? `<button class="link danger" data-action="sp-logout">Desligar o Spotify</button>`
+        : `<button class="btn" data-action="sp-login">Ligar o Spotify</button>`
+    }
+  </section>`;
 }
 
 function roomTitle() {
@@ -579,6 +630,7 @@ function settingsView() {
       <span><strong>Partilhar a minha localização</strong><small>Só com quem está no mesmo canal, e só enquanto lá estás.</small></span></label>
     <label class="radio"><input type="checkbox" id="spoken" ${sounds.spoken ? "checked" : ""}>
       <span><strong>Avisos falados</strong><small>"Entrou um motard no canal", "Pedem uma paragem".</small></span></label>
+    ${spotifySettings()}
     <section class="stack update-box">
       <h2>Atualizações</h2>
       <p class="muted small">Versão ${esc(APP_VERSION)} · ${new Date(BUILT_AT).toLocaleDateString("pt-PT")}</p>
@@ -765,6 +817,30 @@ app.addEventListener("click", (ev) => {
       void togglePtt();
       return;
     case "mic-fix":
+      return;
+    case "sp-login":
+      spotify.login();
+      return;
+    case "sp-cancel":
+      spotify.cancelLogin();
+      return;
+    case "sp-logout":
+      spotify.logout();
+      return;
+    case "sp-start":
+      void spotify.start();
+      return;
+    case "sp-here":
+      void spotify.playHere();
+      return;
+    case "sp-toggle":
+      void spotify.toggle();
+      return;
+    case "sp-next":
+      void spotify.next();
+      return;
+    case "sp-prev":
+      void spotify.prev();
       return;
     case "attention":
       session?.attention();

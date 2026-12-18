@@ -774,3 +774,64 @@ button.toast {
   border: 0;
   width: 100%;
 }
+
+/* Barra do Spotify no canal */
+.music-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 4px 6px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg-2);
+}
+
+.music-bar.on {
+  border-color: var(--green);
+}
+
+.music-add {
+  flex: 1;
+  min-height: 44px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--bone);
+  background: none;
+  border: 0;
+}
+
+.music-btn {
+  flex: 0 0 44px;
+  height: 44px;
+  font-size: 1.4rem;
+  color: var(--bone);
+  background: none;
+  border: 0;
+  border-radius: 10px;
+}
+
+.music-btn.play {
+  background: var(--bg);
+}
+
+.music-btn:active {
+  background: var(--red-soft);
+}
+
+.music-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.music-title small {
+  display: block;
+  color: var(--amber);
+  font-size: 0.75rem;
+  white-space: normal;
+}

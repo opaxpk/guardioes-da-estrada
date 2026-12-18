@@ -9,8 +9,9 @@ import {
 import { APP_VERSION } from "../shared/version";
 import { HttpError, json, readJson, sameSecret } from "./http";
 import { Room, type Env } from "./room";
+import { SpotifyRelay, callbackPage, isState } from "./spotify";
 
-export { Room };
+export { Room, SpotifyRelay };
 
 /** Um código de convidados vale até 24 horas. */
 const GUEST_TTL_MS = 24 * 60 * 60 * 1000;
@@ -39,6 +40,27 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
 
   if (parts[1] === "version" && request.method === "GET") {
     return json({ version: APP_VERSION });
+  }
+
+  if (parts[1] === "config" && request.method === "GET") {
+    return json({ spotifyClientId: env.SPOTIFY_CLIENT_ID || null });
+  }
+
+  // O Spotify volta aqui depois de a pessoa autorizar.
+  if (parts[1] === "spotify" && parts[2] === "callback" && request.method === "GET") {
+    const state = url.searchParams.get("state");
+    const code = url.searchParams.get("code");
+    if (!isState(state) || !code || code.length > 2048) return callbackPage(false);
+    await env.SPOTIFY.get(env.SPOTIFY.idFromName(state)).put(code);
+    return callbackPage(true);
+  }
+
+  // A app vai buscar o código (uma só vez).
+  if (parts[1] === "spotify" && parts[2] === "claim" && request.method === "POST") {
+    const body = await readJson<{ state?: unknown }>(request);
+    if (!isState(body.state)) throw new HttpError(400, "bad_state", "Pedido inválido.");
+    const code = await env.SPOTIFY.get(env.SPOTIFY.idFromName(body.state)).take();
+    return json({ code });
   }
 
   if (parts[1] === "club" && parts[2] === "check" && request.method === "POST") {

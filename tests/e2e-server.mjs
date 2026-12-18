@@ -209,6 +209,21 @@ try {
     assert.equal(full.status, 409);
   });
 
+  await test("ponte do Spotify entrega o código uma só vez", async () => {
+    const cfg = await (await fetch(BASE + "/api/config")).json();
+    assert.ok("spotifyClientId" in cfg);
+    const state = "s".repeat(40);
+    const page = await fetch(BASE + `/api/spotify/callback?state=${state}&code=abc123`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Spotify ligado/);
+    const first = await post("/api/spotify/claim", { state });
+    assert.equal(first.body.code, "abc123");
+    const again = await post("/api/spotify/claim", { state });
+    assert.equal(again.body.code, null);
+    const bad = await fetch(BASE + "/api/spotify/callback?state=curto&code=x");
+    assert.match(await bad.text(), /Não foi possível/);
+  });
+
   await test("sair do canal", async () => {
     const r = await post("/api/rooms/clube/leave", {}, { "x-pid": rui.pid, "x-token": rui.token });
     assert.equal(r.status, 200);

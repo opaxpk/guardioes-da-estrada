@@ -26,6 +26,9 @@ export interface Env {
   /** Só para testes locais: aponta para um servidor de voz falso. */
   SFU_API_BASE?: string;
   CLUB_KEY?: string;
+  SPOTIFY: DurableObjectNamespace<import("./spotify").SpotifyRelay>;
+  /** Client ID da app no painel do Spotify (é público, não é segredo). */
+  SPOTIFY_CLIENT_ID?: string;
 }
 
 interface Participant {
