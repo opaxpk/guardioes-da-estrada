@@ -8,8 +8,6 @@ const K = {
   sensitivity: "gde.sensibilidade",
   spoken: "gde.avisos",
   location: "gde.localizacao",
-  duck: "gde.musica.modo",
-  musicVolume: "gde.musica.volume",
 } as const;
 
 function get(key: string) {
@@ -69,19 +67,6 @@ export const store = {
   },
   set shareLocation(v: boolean) {
     set(K.location, v ? "1" : "0");
-  },
-  get duckMode(): "baixar" | "parar" {
-    return get(K.duck) === "parar" ? "parar" : "baixar";
-  },
-  set duckMode(v: "baixar" | "parar") {
-    set(K.duck, v);
-  },
-  get musicVolume() {
-    const v = Number(get(K.musicVolume));
-    return Number.isFinite(v) && v > 0 && v <= 1 ? v : 0.8;
-  },
-  set musicVolume(v: number) {
-    set(K.musicVolume, String(v));
   },
   get spoken() {
     return get(K.spoken) !== "0";

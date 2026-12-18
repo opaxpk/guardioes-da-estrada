@@ -11,7 +11,6 @@ import { AudioPool, Mic, type VoiceMode } from "./voice";
 import { ScreenAwake } from "./wake";
 import { GroupMap } from "./groupmap";
 import { Locator, distanceM, formatDistance } from "./location";
-import { MusicPlayer } from "./music";
 import {
   ALERTS,
   CLUB_ROOM,
@@ -39,28 +38,6 @@ const mic = new Mic();
 const audio = new AudioPool();
 const awake = new ScreenAwake();
 const updater = new Updater();
-const music = new MusicPlayer(() => sounds.ctx);
-music.duckMode = store.duckMode;
-music.volume = store.musicVolume;
-music.onChange = () => {
-  if (screen.name === "channel" || screen.name === "settings") render();
-};
-sounds.onClip = (sec) => music.duckFor(sec);
-/** Fora do #app, para não se perder quando o ecrã é redesenhado com o seletor aberto. */
-const musicInput = document.createElement("input");
-musicInput.type = "file";
-musicInput.accept = "audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac";
-musicInput.multiple = true;
-musicInput.hidden = true;
-document.body.append(musicInput);
-musicInput.addEventListener("change", () => {
-  const files = musicInput.files;
-  if (!files?.length) return;
-  void music.add(files).then((n) => {
-    musicInput.value = "";
-    showToast(n ? `${n} música${n === 1 ? "" : "s"} adicionada${n === 1 ? "" : "s"}` : "Nenhum ficheiro de música escolhido");
-  });
-});
 
 let screen: Screen = { name: "welcome" };
 let session: ChannelSession | null = null;
@@ -115,7 +92,6 @@ sounds.spoken = store.spoken;
 // ---------- arranque ----------
 
 async function boot() {
-  void music.init();
   await updater.register();
   updater.onChange = () => render();
   updater.startChecking();
@@ -176,8 +152,6 @@ async function enterChannel(room: string) {
   });
   session.onChange = () => {
     applyVoicePrefs();
-    const me = session?.me;
-    music.setSpeaking(!!session?.members.some((m) => m.pid !== me && m.online && m.speaking));
     render();
   };
   session.onPositions = () => {
@@ -207,7 +181,6 @@ function leaveChannel(notify = true) {
   session = null;
   roleMenuFor = null;
   locator.stop();
-  music.stop();
   mic.stop();
   void awake.off();
   screen = store.clubKey ? { name: "home" } : { name: "welcome" };
@@ -267,26 +240,15 @@ function applyVoicePrefs() {
 function setupHeadsetButton() {
   // Botão do auricular (play/pausa) para "carregar para falar". Nem todos os telemóveis o passam à app.
   if (!("mediaSession" in navigator)) return;
-  // Fora do modo "carregar para falar", o botão controla a música da app.
   const toggle = () => {
-    if (mic.mode !== "ptt") {
-      void music.toggle();
-      return;
-    }
+    if (mic.mode !== "ptt") return;
     mic.pttDown = !mic.pttDown;
     sounds.beep();
     render();
   };
-  const handlers: [MediaSessionAction, () => void][] = [
-    ["play", toggle],
-    ["pause", toggle],
-    ["togglemicrophone" as MediaSessionAction, toggle],
-    ["nexttrack", () => void music.next()],
-    ["previoustrack", () => void music.prev()],
-  ];
-  for (const [action, fn] of handlers) {
+  for (const action of ["play", "pause", "togglemicrophone"] as MediaSessionAction[]) {
     try {
-      navigator.mediaSession.setActionHandler(action, fn);
+      navigator.mediaSession.setActionHandler(action, toggle);
     } catch {
       // ação não suportada
     }
@@ -449,7 +411,6 @@ function channelView() {
           </div>`
         : `<ul class="members">${members.map((m) => memberRow(m, amGuest)).join("")}</ul>`
     }
-    ${musicBar()}
     <div class="alerts">${alerts}</div>
     <div class="ride-actions">
       ${
@@ -465,44 +426,6 @@ function channelView() {
     </div>
     ${showDiag ? `<pre class="diag" id="diag">A medir…</pre>` : ""}
   </main>`;
-}
-
-function musicBar() {
-  if (!music.tracks.length) {
-    return `<div class="music-bar"><button class="music-add" data-action="music-add">Juntar música</button></div>`;
-  }
-  const t = music.current;
-  const state = music.wanted && music.ducked ? (music.duckMode === "parar" ? "em pausa, alguém fala" : "baixa, alguém fala") : "";
-  return `<div class="music-bar ${music.wanted ? "on" : ""}">
-    <button class="music-btn" data-action="music-prev" aria-label="Música anterior">⏮\uFE0E</button>
-    <button class="music-btn play" data-action="music-toggle" aria-label="${music.wanted ? "Pausa" : "Tocar"}">${music.wanted ? "⏸\uFE0E" : "▶\uFE0E"}</button>
-    <button class="music-btn" data-action="music-next" aria-label="Música seguinte">⏭\uFE0E</button>
-    <span class="music-title">${esc(t?.name ?? "")}${state ? `<small>${state}</small>` : ""}</span>
-  </div>`;
-}
-
-function musicSettings() {
-  const list = music.tracks
-    .map(
-      (t, i) => `<li class="${i === music.index && music.wanted ? "on" : ""}"><button class="link" data-action="music-play" data-index="${i}">${esc(t.name)}</button>
-        <button class="link small danger" data-action="music-remove" data-id="${t.id}" aria-label="Tirar ${esc(t.name)}">Tirar</button></li>`,
-    )
-    .join("");
-  return `<section class="stack update-box">
-    <h2>Música</h2>
-    <p class="muted small">Toca músicas guardadas no telemóvel (MP3, M4A…). Quando alguém do grupo fala, a música baixa ou para, e volta logo a seguir. Spotify e Apple Music não dá: um site não as controla.</p>
-    <fieldset class="stack">
-      <legend>Quando alguém fala</legend>
-      <label class="radio"><input type="radio" name="duck" value="baixar" ${music.duckMode === "baixar" ? "checked" : ""}><span><strong>Baixar a música</strong></span></label>
-      <label class="radio"><input type="radio" name="duck" value="parar" ${music.duckMode === "parar" ? "checked" : ""}><span><strong>Parar a música</strong></span></label>
-    </fieldset>
-    <label class="field"><span>Volume da música</span>
-      <input id="music-volume" type="range" min="0.1" max="1" step="0.05" value="${music.volume}"></label>
-    ${list ? `<ul class="music-list">${list}</ul>` : `<p class="muted small">Ainda não há músicas.</p>`}
-    ${music.error ? `<p class="small">${esc(music.error)}</p>` : ""}
-    <button class="btn" data-action="music-add">Juntar músicas</button>
-    ${list ? `<button class="link danger" data-action="music-clear">Tirar todas as músicas</button>` : ""}
-  </section>`;
 }
 
 function roomTitle() {
@@ -588,7 +511,6 @@ function settingsView() {
       <span><strong>Partilhar a minha localização</strong><small>Só com quem está no mesmo canal, e só enquanto lá estás.</small></span></label>
     <label class="radio"><input type="checkbox" id="spoken" ${sounds.spoken ? "checked" : ""}>
       <span><strong>Avisos falados</strong><small>"Entrou um motard no canal", "Pedem uma paragem".</small></span></label>
-    ${musicSettings()}
     <section class="stack update-box">
       <h2>Atualizações</h2>
       <p class="muted small">Versão ${esc(APP_VERSION)} · ${new Date(BUILT_AT).toLocaleDateString("pt-PT")}</p>
@@ -661,10 +583,6 @@ app.addEventListener("input", (ev) => {
     voicePrefs.set(name, { ...pref, volume: Number(t.value) });
     applyVoicePrefs();
   }
-  if (t.id === "music-volume") {
-    music.setVolume(Number(t.value));
-    store.musicVolume = music.volume;
-  }
   if (t.id === "sens") {
     mic.sensitivity = Number(t.value);
     store.sensitivity = mic.sensitivity;
@@ -686,10 +604,6 @@ app.addEventListener("change", (ev) => {
   if (t.id === "spoken") {
     sounds.spoken = t.checked;
     store.spoken = t.checked;
-  }
-  if (t.name === "duck") {
-    music.duckMode = t.value === "parar" ? "parar" : "baixar";
-    store.duckMode = music.duckMode;
   }
 });
 
@@ -778,27 +692,6 @@ app.addEventListener("click", (ev) => {
       mic.pttDown = !mic.pttDown;
       sounds.beep();
       break;
-    case "music-add":
-      musicInput.click();
-      return;
-    case "music-toggle":
-      void music.toggle();
-      return;
-    case "music-next":
-      void music.next();
-      return;
-    case "music-prev":
-      void music.prev();
-      return;
-    case "music-play":
-      void music.play(Number(el.dataset.index));
-      return;
-    case "music-remove":
-      if (el.dataset.id) void music.remove(el.dataset.id);
-      return;
-    case "music-clear":
-      void music.clear();
-      return;
     case "attention":
       session?.attention();
       sounds.attention();

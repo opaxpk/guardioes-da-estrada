@@ -37,8 +37,6 @@ export class Sounds {
    */
   private clips = new Map<Clip, Promise<AudioBuffer | null>>();
   private queueEnd = 0;
-  /** Avisa quando um aviso falado vai tocar (segundos até acabar), para a música baixar. */
-  onClip: (seconds: number) => void = () => {};
 
   private load(name: Clip) {
     let p = this.clips.get(name);
@@ -74,7 +72,6 @@ export class Sounds {
     const at = Math.max(ctx.currentTime + delay, this.queueEnd + 0.15);
     src.start(at);
     this.queueEnd = at + buf.duration;
-    this.onClip(this.queueEnd - ctx.currentTime);
   }
 
   private tone(freq: number, start: number, length: number, gain = 0.25) {
